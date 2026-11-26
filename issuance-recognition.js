@@ -69,10 +69,17 @@ export function validateRecognitionRequest(input) {
 }
 
 function noticeHeadings(text) {
-  return [...String(text).matchAll(/^[\t ]*【([^】\r\n]{2,120})】[\t ]*$/gm)]
-    .filter(match => /[\p{Script=Han}A-Z].*\d[A-Z]*\d*$/iu.test(compact(match[1])))
-    .map((match, index, all) => ({ name: match[1], index: match.index,
-      text: String(text).slice(match.index, all[index + 1]?.index ?? text.length) }));
+  const headings = [];
+  for (const match of text.matchAll(/^[\t ]*【([^】\r\n]{2,120})】[\t ]*$/gm)) {
+    const parts = match[1].split(/[,，]/);
+    const code = parts.length === 2 ? codeIdentity(parts[0]) : null;
+    const name = (code?.market ? parts[1] : match[1]).trim();
+    if (/[\p{Script=Han}A-Z].*\d[A-Z]*\d*$/iu.test(compact(name))) {
+      headings.push({ name, code: code?.market ? code : null, index: match.index, end: match.index + match[0].length });
+    }
+  }
+  return headings.map((heading, index) => ({ ...heading,
+    text: text.slice(heading.index, headings[index + 1]?.index ?? text.length) }));
 }
 
 const absSlot = name => nameKey(name).match(/^(.+?)(\d+)([A-Z]+\d+)$/);
@@ -258,7 +265,9 @@ function referencesTranche(text, tranche, tranches) {
 }
 
 function otherBondNames(text, tranches) {
-  const value = nameKey(text);
+  // Keep the boundary after a quoted multiple: "1.45倍\n两个品种统一于11月30日"
+  // must not turn the fractional digits and the next line into a bond name.
+  const value = nameKey(String(text).replace(/(\d+\.\d+倍)[\t ]*(?=\r?\n)/g, '$1;'));
   const patterns = [/(?<!\d)\d{2}[\p{Script=Han}A-Z·]{1,32}?(?:ABCP|SCP|MTN|PPN|ABN|CP|GN|CD)\d{1,5}[A-Z]*(?![A-Z\d])/gu,
     /(?<!\d)\d{2}[\p{Script=Han}·]{2,24}[A-Z]?\d{1,4}[A-Z]*(?![A-Z\d])/gu];
   return patterns.some(pattern => [...value.matchAll(pattern)].some(match =>
@@ -313,19 +322,17 @@ function noticeOwners(context, tranches) {
   // cannot donate its code to the selected A2 simply because A3 is not a bid.
   for (const heading of noticeHeadings(context)) {
     const named = tranches.filter(tranche => trancheNames(tranche).includes(nameKey(heading.name)));
-    const codes = sourceCodes(heading.text);
+    const codes = heading.code ? [heading.code] : sourceCodes(heading.text);
     const coded = tranches.filter(tranche => {
       const headerSlot = absSlot(heading.name), targetSlot = absSlot(tranche.shortName);
       return !(headerSlot && targetSlot && (headerSlot[2] !== targetSlot[2] || headerSlot[3] !== targetSlot[3]))
         && codes.some(code => sameCode(codeIdentity(tranche.securityCode), code));
     });
     const owner = named.length === 1 ? named[0] : coded.length === 1 ? coded[0] : null;
-    const headingIndex = scope.indexOf(nameKey(heading.name), noticeScope(String(context).slice(0, heading.index)).length);
-    if (headingIndex >= 0) {
-      const marker = { index: headingIndex, id: owner?.id || `notice:${heading.index}` };
-      owners.push(marker);
-      headingOwners.push(marker);
-    }
+    // Ownership starts at the opening bracket, including a code printed before the name.
+    const marker = { index: noticeScope(context.slice(0, heading.index)).length, id: owner?.id || `notice:${heading.index}` };
+    owners.push(marker);
+    headingOwners.push(marker);
   }
   return { scope, owners: owners.sort((a, b) => a.index - b.index), headingOwners };
 }
@@ -383,9 +390,10 @@ function isSharedFor(quote, target, tranches, notice = quote) {
 // Only payment dates can use an unlabelled closing arrangement. Other fields
 // still require the explicit ownership rules in isSharedFor.
 function commonPaymentFooter({ text, tranches, noticeDate }, field = 'paymentDate') {
-  if ((tranches.length < 2 && noticeHeadings(text).length < 2) || otherBondNames(text, tranches)) return null;
+  const headings = noticeHeadings(text);
+  if ((tranches.length < 2 && headings.length < 2) || otherBondNames(text, tranches)) return null;
   const notice = noticeScope(text);
-  const headingNames = noticeHeadings(text).map(heading => nameKey(heading.name));
+  const headingNames = headings.map(heading => nameKey(heading.name));
   const headingAliases = headingNames.map(name => absSlot(name)?.[3] || name.match(/([A-Z])$/)?.[1]).filter(Boolean);
   const hasNoticeOwner = context => [...headingNames, ...headingAliases].some(name =>
     new RegExp(`(?<![A-Z0-9])${escapePattern(name)}(?![A-Z0-9])`).test(nameKey(context)));
@@ -417,9 +425,8 @@ function commonPaymentFooter({ text, tranches, noticeDate }, field = 'paymentDat
       lastIdentityEnd = Math.max(lastIdentityEnd, match.index + match[0].length);
     }
   }
-  for (const heading of noticeHeadings(text)) {
-    lastIdentityEnd = Math.max(lastIdentityEnd, noticeScope(String(text).slice(0, heading.index)).length + nameKey(heading.name).length);
-  }
+  const lastHeading = headings.at(-1);
+  if (lastHeading) lastIdentityEnd = Math.max(lastIdentityEnd, noticeScope(text.slice(0, lastHeading.end)).length);
   // A loose code or private owner label after the last variety can turn what
   // looks like a footer into a statement belonging to only that variety.
   const privateScope = /本品种|该品种|此品种|仅|只适用|分别|依次|长端|短端|品种[一二三四五六七八九十0-9A-Z]|[A-Z]品种/;
@@ -429,8 +436,14 @@ function commonPaymentFooter({ text, tranches, noticeDate }, field = 'paymentDat
     return alias && new RegExp(`(?<![A-Z0-9])${alias}(?![A-Z0-9])`).test(tail);
   })) return null;
   const datePattern = field === 'startDate' ? /起息(?:日期|日|时间)?/ : /缴款|缴付|付款|到账/;
-  const contexts = String(text).match(/[^\r\n。；;！？!?]+[。；;！？!?]?/g) || [];
+  // A labelled date inside a code/name block is private. Only a separated footer
+  // or an explicitly common arrangement can supply another bond's date.
+  const lastBlock = lastHeading?.code ? lastHeading.text : '';
+  const divider = /^[\t ]*\\?[-—_=]{3,}[\t ]*$/m.exec(lastBlock);
+  const footerText = divider ? lastBlock.slice(divider.index) : lastBlock || text;
+  const contexts = footerText.match(/[^\r\n。；;！？!?]+[。；;！？!?]?/g) || [];
   const closing = contexts.filter(context => {
+    if (lastBlock && !divider && !/均|共同|统一|各品种|两个品种|全部品种/.test(context)) return false;
     if (!datePattern.test(context) || privateScope.test(context) || hasNoticeOwner(context)
       || sourceCodes(context).length || tranches.some(tranche => referencesTranche(context, tranche, tranches))) return false;
     return notice.lastIndexOf(noticeScope(context)) >= lastIdentityEnd;

@@ -11,6 +11,9 @@ export async function onRequestPost(context) {
   let request;
   try { request = validateRecognitionRequest(await readBoundedJson(context.request)); }
   catch (error) { return json({ error: error.message }, 400); }
+  // The model and evidence validator read the same visible lines. The review
+  // queue retains the original paste, including any Markdown hard breaks.
+  request.text = request.text.replace(/\\[ \t]*(?=\r?\n)/g, "");
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   const requestSignal = context.request.signal;
