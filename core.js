@@ -132,7 +132,7 @@ export function durationToDays(value = "") {
     const item = /[DMY天月年]$/.test(part) ? part : `${part}${unit}`;
     const match = item.match(/^(\d+(?:\.\d+)?)(D|天|M|月)$/);
     if (match) return Number(match[1]) * (["M", "月"].includes(match[2]) ? 30 : 1);
-    if (/^\d+(?:\.\d+)?(?:\+\d+(?:\.\d+)?)*(?:Y|年)$/.test(item)) return Number(item.split(/[+Y年]/)[0]) * 365;
+    if (/^\d+(?:\.\d+)?(?:\+(?:\d+(?:\.\d+)?|N))*(?:Y|年)$/.test(item)) return Number(item.split(/[+Y年]/)[0]) * 365;
     return null;
   });
   return days.every(value => Number.isFinite(value) && value > 0) ? Math.round(Math.max(...days)) : null;

@@ -5,6 +5,7 @@ import {
   normalizeRatingAgency,
   parseUnderwriterNames,
 } from "./core.js?v=20261205v5531";
+import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js";
 
 const PROJECT_STATUSES = new Set([
   "未投标",
@@ -1423,21 +1424,33 @@ function inferPaymentDate(day, month, referenceDate) {
   return `${year}-${String(targetMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+function marketForVenue(venue = "") {
+  if (venue === "上交所") return "SH";
+  if (venue === "深交所") return "SZ";
+  return "IB";
+}
+
+function isLifecycleBusinessDay(date, market = "IB") {
+  const iso = localDate(date);
+  const verified = isBondSettlementDay(iso, market);
+  return verified !== null ? verified : ![0, 6].includes(date.getDay());
+}
+
 function inferDefaultPaymentDate(project, referenceDate) {
   const base = new Date(project.cutoffAt || referenceDate);
   if (Number.isNaN(base.getTime())) return "";
   const days = EXCHANGE_VENUES.has(project.venue) ? 2 : 1;
-  return localDate(addBusinessDays(base, days));
+  return shiftBondBusinessDays(localDate(base), days, marketForVenue(project.venue));
 }
 
-function addBusinessDays(value, days) {
-  const date = new Date(value);
-  let remaining = days;
-  while (remaining > 0) {
-    date.setDate(date.getDate() + 1);
-    if (![0, 6].includes(date.getDay())) remaining -= 1;
-  }
-  return date;
+function addBusinessDays(value, days, market = "IB") {
+  const base = new Date(value);
+  const shifted = shiftBondBusinessDays(localDate(base), days, market);
+  if (!shifted) return base;
+  const [y, m, d] = shifted.split("-").map(Number);
+  const out = new Date(base);
+  out.setFullYear(y, m - 1, d);
+  return out;
 }
 
 function parseExplicitCutoff(text, referenceDate, defaultTime) {
@@ -1463,16 +1476,16 @@ function parseExplicitCutoff(text, referenceDate, defaultTime) {
   return timeMatch ? `${localDate(smartCutoffDate(referenceDate, time))}T${time}` : "";
 }
 
-function smartCutoffDate(referenceDate, cutoffTime, dayMode = "auto") {
+function smartCutoffDate(referenceDate, cutoffTime, dayMode = "auto", market = "IB") {
   const reference = new Date(referenceDate);
   if (dayMode === "today") return reference;
-  if (dayMode === "next-business-day") return nextBusinessDay(reference);
-  if ([0, 6].includes(reference.getDay())) return nextBusinessDay(reference);
+  if (dayMode === "next-business-day") return nextBusinessDay(reference, market);
+  if (!isLifecycleBusinessDay(reference, market)) return nextBusinessDay(reference, market);
 
   const [hours, minutes] = String(cutoffTime || "18:00").split(":").map(Number);
   const cutoff = new Date(reference);
   cutoff.setHours(Number.isFinite(hours) ? hours : 18, Number.isFinite(minutes) ? minutes : 0, 0, 0);
-  return reference < cutoff ? reference : nextBusinessDay(reference);
+  return reference < cutoff ? reference : nextBusinessDay(reference, market);
 }
 
 function normalizeCutoffDate(value = "") {
@@ -1486,11 +1499,8 @@ function normalizeCutoffDate(value = "") {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-function nextBusinessDay(referenceDate) {
-  const date = new Date(referenceDate);
-  date.setDate(date.getDate() + 1);
-  while ([0, 6].includes(date.getDay())) date.setDate(date.getDate() + 1);
-  return date;
+function nextBusinessDay(referenceDate, market = "IB") {
+  return addBusinessDays(referenceDate, 1, market);
 }
 
 function numberFrom(text, pattern) {

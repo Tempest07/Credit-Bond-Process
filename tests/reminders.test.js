@@ -106,3 +106,25 @@ test("combines project cutoff, result and protocol transfer reminders", () => {
     step: "counterparty",
   });
 });
+
+test("uses Asia/Shanghai date and 15:30 escalation consistently when referenceDate is UTC instant", () => {
+  const state = {
+    projects: [{
+      id: "utc-pay",
+      shortName: "26时区SCP001",
+      status: "待缴款",
+      resultConfirmed: true,
+      tranches: [{ id: "t1", shortName: "26时区SCP001", resultStatus: "中标", paymentDate: "2026-09-10" }],
+    }],
+  };
+  const before = buildUnifiedReminders(state, new Date("2026-09-10T07:25:00Z")).find((item) => item.kind === "project-payment");
+  assert.equal(before.title, "今日缴款");
+  assert.equal(before.severity, "info");
+
+  const after = buildUnifiedReminders(state, new Date("2026-09-10T07:35:00Z")).find((item) => item.kind === "project-payment");
+  assert.equal(after.title, "15:30 后仍未缴款");
+  assert.equal(after.severity, "critical");
+
+  const nextChinaDay = buildUnifiedReminders(state, new Date("2026-09-10T16:30:00Z")).find((item) => item.kind === "project-payment");
+  assert.equal(nextChinaDay.title, "缴款已逾期");
+});

@@ -89,7 +89,7 @@ export function buildUnifiedReminders(state = {}, referenceDate = new Date()) {
 
 function collectProjectBidReminders(reminders, project, referenceDate) {
   if (!BID_PENDING_STATUSES.has(project.status) || !project.cutoffAt) return;
-  const cutoff = new Date(project.cutoffAt);
+  const cutoff = parseChinaDateTime(project.cutoffAt);
   if (Number.isNaN(cutoff.getTime())) return;
   const minutes = (cutoff.getTime() - referenceDate.getTime()) / 60000;
   const today = localDate(referenceDate);
@@ -201,7 +201,7 @@ function collectProjectPaymentReminders(reminders, project, referenceDate, today
 }
 
 function paymentReminderTiming(paymentDate, referenceDate, today, tomorrow) {
-  const escalation = new Date(`${today}T${String(PAYMENT_ESCALATE_HOUR).padStart(2, "0")}:${String(PAYMENT_ESCALATE_MINUTE).padStart(2, "0")}:00`);
+  const escalation = parseChinaDateTime(`${today}T${String(PAYMENT_ESCALATE_HOUR).padStart(2, "0")}:${String(PAYMENT_ESCALATE_MINUTE).padStart(2, "0")}:00`);
   if (paymentDate < today) {
     return {
       severity: "critical",
@@ -272,15 +272,26 @@ function uniqueDates(values = []) {
 }
 
 function addDays(date, days) {
-  const value = new Date(`${date}T00:00:00`);
-  value.setDate(value.getDate() + days);
-  return localDate(value);
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+function parseChinaDateTime(value) {
+  const text = String(value || "").trim();
+  if (!text) return new Date(NaN);
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) return new Date(text);
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(text)) {
+    return new Date(`${text}+08:00`);
+  }
+  return new Date(text);
 }
 
 function localDate(value) {
   const date = value instanceof Date ? value : new Date(value);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
+  const china = new Date(date.getTime() + 8 * 60 * 60 * 1000);
+  const year = china.getUTCFullYear();
+  const month = String(china.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(china.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }

@@ -3,6 +3,7 @@ import {
   matchProtocolTransferTemplate,
   matchesProtocolTransferParty,
 } from "./protocol-transfer-templates.js";
+import { shiftBondBusinessDays } from "./bond-settlement-calendar.js";
 
 const DEFAULT_TYPE = "商业银行";
 const DATE_PATTERN = /(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?/;
@@ -675,14 +676,9 @@ function normalizeDate(value) {
 }
 
 function addBusinessDays(value, days) {
-  const date = dateFromLocal(value);
-  const direction = days >= 0 ? 1 : -1;
-  let remaining = Math.abs(days);
-  while (remaining > 0) {
-    date.setDate(date.getDate() + direction);
-    if (![0, 6].includes(date.getDay())) remaining -= 1;
-  }
-  return localDate(date);
+  const base = normalizeDate(value);
+  if (!base) return "";
+  return shiftBondBusinessDays(base, days, "IB");
 }
 
 function localDateFromParts(year, month, day, referenceDate = null) {

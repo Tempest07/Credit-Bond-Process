@@ -121,7 +121,7 @@ export async function onRequestGet(context) {
     const normalized = normalizeDmLookup({ shortName, securityId, fullName, basic, primary, company });
     const guaranteeDiscovery = dmMatched
       ? await lookupDmGuarantorRatings(dm, normalized.guaranteeInfo, {
-          asOfDate: endDate || localDate(new Date()),
+          asOfDate: endDate || chinaDate(new Date()),
         })
       : { guaranteeInfo: normalized.guaranteeInfo, sources: [], errors: [] };
     const guaranteeEnrichedNormalized = {
@@ -132,7 +132,7 @@ export async function onRequestGet(context) {
     const dmRatingDiscovery = dmMatched
       ? await lookupDmRatingDiscovery(dm, { normalized: guaranteeEnrichedNormalized, basic, primary, company }, {
           includeImplied: true,
-          asOfDate: endDate || localDate(new Date()),
+          asOfDate: endDate || chinaDate(new Date()),
         })
       : { values: {}, matches: {}, sources: [], errors: [] };
     const dmEnrichedNormalized = applyDmRatingDiscovery(guaranteeEnrichedNormalized, dmRatingDiscovery);
@@ -1229,7 +1229,7 @@ function confirmedPreIssueEvidence({ normalized, basic, primary, asOfDate = "" }
     return { confirmed: true, reason: "pre_issue_status", evidenceDate: "", evidenceStatus };
   }
 
-  const cutoff = /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : localDate(new Date());
+  const cutoff = /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : chinaDate(new Date());
   const evidenceDate = uniqueStrings(rows.flatMap((row) => [
     pickFirstDateString(row, ["subscribe_date", "subscribeDate"]),
     pickFirstDateString(row, ["issue_start_date", "issueStartDate", "iss_start_date", "issStartDate"]),
@@ -1519,7 +1519,7 @@ function dedicatedRatingMatch(source, apiPath, path, value, date, row) {
 }
 
 function dmDailyRatingWindow(asOfDate = "") {
-  const endDate = /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : localDate(new Date());
+  const endDate = /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : chinaDate(new Date());
   const parsed = new Date(`${endDate}T00:00:00Z`);
   if (Number.isNaN(parsed.getTime())) return {};
   parsed.setUTCDate(parsed.getUTCDate() - 29);
@@ -3295,12 +3295,13 @@ function historicalPrimaryWindow(basicRow, currentWindow) {
 
 function resolvePrimaryWindow(startDate, endDate) {
   if (startDate && endDate) return { startDate, endDate };
-  const today = new Date();
-  const start = new Date(today);
-  start.setDate(today.getDate() - 14);
-  const end = new Date(today);
-  end.setDate(today.getDate() + 15);
-  return { startDate: localDate(start), endDate: localDate(end) };
+  const todayIso = chinaDate(new Date());
+  const anchor = new Date(`${todayIso}T00:00:00Z`);
+  const start = new Date(anchor);
+  start.setUTCDate(start.getUTCDate() - 14);
+  const end = new Date(anchor);
+  end.setUTCDate(end.getUTCDate() + 15);
+  return { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) };
 }
 
 export function localDate(date) {

@@ -15,6 +15,7 @@ import {
   calculateSuggestion,
   compactSelectedAbsShortNames,
   determineApprover,
+  durationParts,
   durationToDays,
   findIssuer,
   floorInvestmentAmount,
@@ -948,4 +949,30 @@ test("opinion shows day tenor and missing inquiry rather than a zero range", () 
   assert.match(result.opinion, /60亿元/);
   assert.match(result.opinion, /待补充询价区间/);
   assert.doesNotMatch(result.opinion, /0%-0%/);
+});
+
+test("parses perpetual bond tenors (3+NY, 5+N年, dual 3+NY/5+NY) and calculates credit ratio", () => {
+  assert.equal(durationToDays("3+NY"), 1095);
+  assert.equal(durationToDays("5+N年"), 1825);
+  assert.deepEqual(durationParts("3+NY/5+NY"), ["3+NY", "5+NY"]);
+  assert.equal(durationToDays("3+NY/5+NY"), 1825);
+  const issuer = normalizeIssuer({
+    id: "perp-1",
+    legalName: "永续测试集团有限公司",
+    subjectRating: "AAA",
+    hiddenRating: "AA+",
+    credit: { approvedAmount: 10, approvedRatio: 25, investmentTermText: "5年" },
+  });
+  const suggestion = calculateSuggestion({
+    shortName: "26永续MTN001",
+    issuerName: issuer.legalName,
+    durationText: "3+NY",
+    issueScale: 10,
+    venue: "银行间",
+    offeringType: "公募",
+    subjectRating: "AAA",
+    hiddenRating: "AA+",
+  }, issuer);
+  assert.equal(suggestion.suggestedRatio, 25);
+  assert.equal(suggestion.investmentAmount, 2.5);
 });
