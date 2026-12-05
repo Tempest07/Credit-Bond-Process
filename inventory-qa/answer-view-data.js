@@ -1,9 +1,9 @@
-import {ordinaryPresentation} from './answer-summary.js?v=5.5.3.1-audit1';
-import {memberListViews} from './answer-list-comparison.js?v=5.5.3.1-audit1';
+import {ordinaryPresentation} from './answer-summary.js?v=5.5.3.2';
+import {memberListViews} from './answer-list-comparison.js?v=5.5.3.2';
 
 // Adapters for the saved inventory, flow and joint answer contracts. All values
 // come from the answer being displayed, including its original data vintage.
-import {reportDisplayLead} from './answer-report-lead.js?v=5.5.3.1-audit1';
+import {reportDisplayLead} from './answer-report-lead.js?v=5.5.3.2';
 const labels = {
   issuer: '发行人', branch: '联动分行', account: '会计科目', portfolio: '交易组合',
   scope: '持仓范围', marketType: '债券类型', sourceMarketType: '原表债券类型',

@@ -4,8 +4,8 @@ import {
   normalizeGuaranteeInfo,
   normalizeRatingAgency,
   parseUnderwriterNames,
-} from "./core.js?v=20261205audit1";
-import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261205audit1";
+} from "./core.js?v=20261205v5532";
+import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261205v5532";
 
 const PROJECT_STATUSES = new Set([
   "未投标",
