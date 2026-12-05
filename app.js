@@ -56,7 +56,7 @@ import {
   linkAbsCreditApprovalToProject,
   upsertAbsCreditApproval,
   upsertIssuer,
-} from "./core.js?v=20261028v540";
+} from "./core.js?v=20261205v5531";
 import {
   FTP_TENORS,
   PROJECT_STATUS_OPTIONS,

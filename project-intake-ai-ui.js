@@ -1,4 +1,4 @@
-import { parseProjectBrief,splitProjectBriefs } from './core.js?v=20261028v540';
+import { parseProjectBrief,splitProjectBriefs } from './core.js?v=20261205v5531';
 import { PROJECT_INTAKE_LABELS } from './project-intake-ai.js?v=20261028v540';
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 

@@ -4,7 +4,7 @@ import {
   normalizeGuaranteeInfo,
   normalizeRatingAgency,
   parseUnderwriterNames,
-} from "./core.js?v=20261028v540";
+} from "./core.js?v=20261205v5531";
 
 const PROJECT_STATUSES = new Set([
   "未投标",
