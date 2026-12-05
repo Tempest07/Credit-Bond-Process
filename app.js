@@ -785,6 +785,7 @@ function bindPaymentReceipts() {
     if (!button) return;
     const current = state.projects.find(item => item.id === button.dataset.receiptRequired);
     if (!current) return;
+    cancelScheduledProjectAutoSave();
     state = upsertProject(state, { ...current, paymentReceiptRequired: current.paymentReceiptRequired === false });
     persistState();
     const matches = [...paymentReceiptCoverage.targets.filter(target => target.covered), ...paymentReceipts,
@@ -11211,6 +11212,7 @@ function savePrepaymentEntry(event) {
 
 function updatePrepaymentEntry(prepaymentNumber) {
   if (!activePrepaymentTarget) return;
+  cancelScheduledProjectAutoSave();
   const { projectId, trancheId } = activePrepaymentTarget;
   const projectValue = (state.projects || []).find((item) => item.id === projectId);
   if (!projectValue?.tranches?.some((tranche) => tranche.id === trancheId)) return;
@@ -11239,6 +11241,7 @@ function closePrepaymentEntry({ restoreFocus = true } = {}) {
 }
 
 function completePaymentTodo(value) {
+  cancelScheduledProjectAutoSave();
   const [projectId, trancheId] = value.split(":");
   const projectValue = (state.projects || []).find((item) => item.id === projectId);
   if (!projectValue) return;
@@ -12040,6 +12043,11 @@ function renderCutoffHint(projectValue) {
   const history = latest ? `原 ${formatCutoff(latest.from)}，${latest.reason}至 ${formatCutoff(latest.to)}。` : "";
   $("#projectCutoffHint").textContent = privateWarning || unconfirmed || history || `来源：${projectValue.cutoffSource || "手工填写"}`;
   $("#projectCutoffHint").classList.toggle("warning", Boolean(privateWarning || unconfirmed));
+}
+
+function cancelScheduledProjectAutoSave() {
+  clearTimeout(projectAutoSaveTimer);
+  projectAutoSaveTimer = null;
 }
 
 function scheduleProjectAutoSave() {
@@ -14682,6 +14690,9 @@ function bindDataActions() {
     try {
       const imported = JSON.parse(await file.text());
       if (!Array.isArray(imported.issuers)) throw new Error("文件中缺少 issuers 数组。");
+      cancelScheduledProjectAutoSave();
+      resetSecondaryPendingDraft();
+      resetSecondaryLedgerDraft();
       state = normalizeLoadedState({ ...imported, updatedAt: new Date().toISOString() });
       persistState({ source: "import" });
       renderIssuerOptions();
@@ -14691,6 +14702,8 @@ function bindDataActions() {
       renderFtpCurveForm();
       renderProjectWorkspace();
       renderProtocolTransferWorkspace();
+      renderSecondaryInventoryWorkspace();
+      renderUnifiedReminders();
       regenerate();
       showToast(`已导入 ${state.issuers.length} 个主体和 ${(state.projects || []).length} 个项目。`);
     } catch (error) {
@@ -14784,7 +14797,14 @@ function renderStateHistoryList() {
   }).join("");
 }
 
+let stateHistorySelectSequence = 0;
+let stateHistorySelectController = null;
+
 async function selectStateSnapshot(snapshotId) {
+  const sequence = ++stateHistorySelectSequence;
+  stateHistorySelectController?.abort();
+  const controller = new AbortController();
+  stateHistorySelectController = controller;
   stateHistorySelectedId = snapshotId;
   stateHistorySelectedSnapshot = null;
   renderStateHistoryList();
@@ -14794,12 +14814,15 @@ async function selectStateSnapshot(snapshotId) {
       cache: "no-store",
       credentials: "same-origin",
       headers: authHeaders(),
+      signal: controller.signal,
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
+    if (sequence !== stateHistorySelectSequence || stateHistorySelectedId !== snapshotId) return;
     stateHistorySelectedSnapshot = payload.snapshot;
     renderStateHistoryDetail(payload.snapshot);
   } catch (error) {
+    if (error?.name === "AbortError" || sequence !== stateHistorySelectSequence) return;
     $("#stateHistoryDetail").innerHTML = `<div class="empty-state"><strong>快照读取失败</strong><span>${escapeHtml(error.message || "请稍后重试")}</span></div>`;
   }
 }
@@ -14885,7 +14908,9 @@ async function revertSelectedStateSnapshot() {
   if (!snapshot) return;
   const confirmed = window.confirm("确定使用这个快照创建新的当前版本吗？现有版本会保留在历史中。");
   if (!confirmed) return;
+  cancelScheduledProjectAutoSave();
   try {
+    await cloudSaveQueue.catch(() => {});
     const response = await fetch(`${STATE_HISTORY_URL}/${encodeURIComponent(snapshot.id)}`, {
       method: "POST",
       credentials: "same-origin",

@@ -405,7 +405,7 @@ function extractShortNameAfterCode(text) {
 
 function parseOperatorSides(text) {
   const result = { buyer: "", seller: "" };
-  const match = /(出给|to)/i.exec(text);
+  const match = /(出给|(?<![A-Za-z])to(?![A-Za-z]))/i.exec(text);
   if (!match) return result;
   const left = text.slice(0, match.index).trim();
   const right = text.slice(match.index + match[0].length).trim();

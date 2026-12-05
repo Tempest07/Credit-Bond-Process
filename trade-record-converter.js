@@ -79,37 +79,38 @@ function removeOnce(text, fragment) {
   return normalizeTradeRecordText(text.replace(new RegExp(escapeRegExp(normalizedFragment)), " "));
 }
 
-function parseDateText(dateText, year) {
+function parseDateText(dateText, referenceDate) {
   let value = normalizeTradeRecordText(dateText);
   value = value.replace(/^\d+[)、]\s*/, "");
   value = value.replace("日", "");
   if (!value) return null;
 
-  let match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value);
+  let match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(value);
   if (match) {
     return makeDate(Number(match[1]), Number(match[2]), Number(match[3]));
   }
 
-  match = /^(\d{1,2})月(\d{1,2})$/.exec(value);
+  let month;
+  let day;
+  match = /^(\d{1,2})(?:月|[./])(\d{1,2})$/.exec(value);
   if (match) {
-    return makeDate(year, Number(match[1]), Number(match[2]));
+    month = Number(match[1]);
+    day = Number(match[2]);
+  } else if (/^\d{3,4}$/.test(value)) {
+    month = Number(value.slice(0, -2));
+    day = Number(value.slice(-2));
+  } else {
+    return null;
   }
 
-  match = /^(\d{1,2})[./](\d{1,2})$/.exec(value);
-  if (match) {
-    return makeDate(year, Number(match[1]), Number(match[2]));
-  }
-
-  if (/^\d+$/.test(value)) {
-    if (value.length === 4) {
-      return makeDate(year, Number(value.slice(0, 2)), Number(value.slice(2)));
-    }
-    if (value.length === 3) {
-      return makeDate(year, Number(value.slice(0, 1)), Number(value.slice(1)));
-    }
-  }
-
-  return null;
+  const ref = referenceDate instanceof Date ? referenceDate : new Date(Number(referenceDate), 0, 1);
+  const year = ref.getFullYear();
+  if (!(referenceDate instanceof Date)) return makeDate(year, month, day);
+  const candidates = [year, year + 1, year - 1]
+    .map((candidateYear) => makeDate(candidateYear, month, day))
+    .filter(Boolean);
+  candidates.sort((left, right) => Math.abs(left - ref) - Math.abs(right - ref));
+  return candidates[0] || null;
 }
 
 function parseFaceValue(token) {
@@ -166,7 +167,7 @@ function extractIntermediary(text) {
   };
 }
 
-function extractBondCodeAndParentheticalDate(text, year) {
+function extractBondCodeAndParentheticalDate(text, referenceDate) {
   const codePattern = /(?:^|\s)(\d{6,9}(?:\.(?:IB|SH|SZ))?)(?:\(([^)]*)\))?/i;
   const match = codePattern.exec(text);
   if (!match) {
@@ -180,7 +181,7 @@ function extractBondCodeAndParentheticalDate(text, year) {
   let parentheticalDate = null;
   const inside = normalizeTradeRecordText(match[2] || "");
   if (inside) {
-    parentheticalDate = parseDateText(inside.split(" ")[0], year);
+    parentheticalDate = parseDateText(inside.split(" ")[0], referenceDate);
   }
 
   return {
@@ -190,15 +191,15 @@ function extractBondCodeAndParentheticalDate(text, year) {
   };
 }
 
-function extractTradeDateAndSpeed(text, year) {
+function extractTradeDateAndSpeed(text, referenceDate) {
   const dateExpr =
-    "(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}[./]\\d{1,2}|\\d{1,2}月\\d{1,2}日?|\\d{3,4})";
+    "(?:\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[./]\\d{1,2}|\\d{1,2}月\\d{1,2}日?|\\d{3,4})";
   const serialExpr = "(?:\\d+[)、]\\s*)?";
 
   const speedPattern = new RegExp(`${serialExpr}(${dateExpr})\\s*\\+\\s*([01])`);
   let match = speedPattern.exec(text);
   if (match) {
-    const parsed = parseDateText(match[1], year);
+    const parsed = parseDateText(match[1], referenceDate);
     if (parsed) {
       return {
         tradeDate: parsed,
@@ -211,7 +212,7 @@ function extractTradeDateAndSpeed(text, year) {
   const exchangePattern = new RegExp(`${serialExpr}(${dateExpr})\\s*(?:交易所|现券交易)`);
   match = exchangePattern.exec(text);
   if (match) {
-    const parsed = parseDateText(match[1], year);
+    const parsed = parseDateText(match[1], referenceDate);
     if (parsed) {
       return {
         tradeDate: parsed,
@@ -249,39 +250,43 @@ function lastPartyBeforeOperator(text, bankName) {
 function extractDirection(text, bankName) {
   const normalizedBankName = normalizeTradeRecordText(bankName);
   const operators = [
-    { label: "出给", pattern: /出给/ },
-    { label: "to", pattern: /to/i },
+    /出给/g,
+    /(?<![A-Za-z])to(?![A-Za-z])/gi,
   ];
 
-  for (const operator of operators) {
-    const match = operator.pattern.exec(text);
-    if (!match) continue;
+  let firstUnmatched = null;
+  for (const pattern of operators) {
+    for (const match of text.matchAll(pattern)) {
+      const leftText = text.slice(0, match.index).trim();
+      const rightText = text.slice(match.index + match[0].length).trim();
+      const leftParty = lastPartyBeforeOperator(leftText, normalizedBankName);
+      const rightParty = firstPartyAfterOperator(rightText, normalizedBankName);
 
-    const leftText = text.slice(0, match.index).trim();
-    const rightText = text.slice(match.index + match[0].length).trim();
-    const leftParty = lastPartyBeforeOperator(leftText, normalizedBankName);
-    const rightParty = firstPartyAfterOperator(rightText, normalizedBankName);
+      let direction = "";
+      let counterparty = "";
 
-    let direction = "";
-    let counterparty = "";
-
-    if (leftParty === normalizedBankName) {
-      direction = "卖出";
-      counterparty = rightParty;
-    } else if (rightParty === normalizedBankName) {
-      direction = "买入";
-      counterparty = leftParty;
-    }
-
-    if (direction) {
-      let cleanedText = text;
-      for (const fragment of [match[0], leftParty, rightParty]) {
-        cleanedText = removeOnce(cleanedText, fragment);
+      if (leftParty === normalizedBankName) {
+        direction = "卖出";
+        counterparty = rightParty;
+      } else if (rightParty === normalizedBankName) {
+        direction = "买入";
+        counterparty = leftParty;
       }
-      return { direction, counterparty, text: cleanedText };
-    }
 
-    return { direction: "", counterparty: "", text: removeOnce(text, operator.label) };
+      if (direction) {
+        let cleanedText = text;
+        for (const fragment of [match[0], leftParty, rightParty]) {
+          cleanedText = removeOnce(cleanedText, fragment);
+        }
+        return { direction, counterparty, text: cleanedText };
+      }
+
+      if (!firstUnmatched) firstUnmatched = match[0];
+    }
+  }
+
+  if (firstUnmatched) {
+    return { direction: "", counterparty: "", text: removeOnce(text, firstUnmatched) };
   }
 
   return { direction: "", counterparty: "", text };
@@ -356,7 +361,6 @@ export function blankTradeRecord(negotiationDate) {
 
 export function parseTradeRecordLine(rawLine, negotiationDate, bankName) {
   let text = normalizeTradeRecordText(rawLine);
-  const year = negotiationDate.getFullYear();
   const trade = blankTradeRecord(negotiationDate);
   const warnings = [];
 
@@ -369,12 +373,12 @@ export function parseTradeRecordLine(rawLine, negotiationDate, bankName) {
   trade["真实交易对手"] = directionResult.counterparty;
   text = directionResult.text;
 
-  const dateResult = extractTradeDateAndSpeed(text, year);
+  const dateResult = extractTradeDateAndSpeed(text, negotiationDate);
   let tradeDate = dateResult.tradeDate;
   trade["清算速度(0/1)"] = dateResult.speed;
   text = dateResult.text;
 
-  const codeResult = extractBondCodeAndParentheticalDate(text, year);
+  const codeResult = extractBondCodeAndParentheticalDate(text, negotiationDate);
   trade["债券代码"] = codeResult.code;
   text = codeResult.text;
 

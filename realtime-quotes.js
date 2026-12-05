@@ -276,7 +276,18 @@ class RealtimeQuoteController {
     this.valuationRequestMode = '';
     this.valuationProvider = '';
     this.valuationRetryAt = 0;
-    if (!this.dmSuspended) this.error = "";
+    const nextMode = typeof this.getDataSourceMode === "function" ? this.getDataSourceMode() : "";
+    if (this.dmSuspended && nextMode === "qb") {
+      this.dmSuspended = false;
+      this.paused = false;
+      this.error = "";
+      for (const id of ["realtimeQuotePauseButton", "realtimeQuoteRefreshButton"]) {
+        const button = this.root?.querySelector(`#${id}`);
+        if (button) { button.disabled = false; button.title = ""; }
+      }
+    } else if (!this.dmSuspended) {
+      this.error = "";
+    }
     this.valuationError = "";
     this.liveChanges.clear();
     this.unseenChanges.clear();
@@ -367,6 +378,10 @@ class RealtimeQuoteController {
 
   confirmImport() {
     if (!this.pendingImports.length) return;
+    this.requestSequence++;
+    this.fetchController?.abort();
+    this.fetchController = null;
+    this.loading = false;
     const replace = document.querySelector("#realtimeQuoteReplaceExisting")?.checked;
     this.watchlist = (replace ? mergeWatchItems([], this.pendingImports) : mergeWatchItems(this.watchlist, this.pendingImports)).slice(0, MAX_SECURITIES);
     this.rows = [];
@@ -380,6 +395,10 @@ class RealtimeQuoteController {
   }
 
   removeQuery(query) {
+    this.requestSequence++;
+    this.fetchController?.abort();
+    this.fetchController = null;
+    this.loading = false;
     const normalized = String(query || "");
     this.watchlist = this.watchlist.filter((item) => item.query !== normalized);
     this.rows = this.rows.filter((row) => row.query !== normalized);
@@ -1205,7 +1224,7 @@ function detectIntentTarget(line, side) {
   if (percentages.length) return { metric: "yield", value: Number(percentages.at(-1)[1]) };
   const priceMatch = line.match(/(?:净价|PRICE|\bP)\s*[:=：]?\s*(\d{2,3}(?:\.\d+)?)/i);
   if (priceMatch) return { metric: "netPrice", value: Number(priceMatch[1]) };
-  const sidePattern = side === "buy" ? /(?:买入|\b(?:BID|TAKEN|TAKE)\b)/iu : /(?:卖出|\b(?:OFR|OFFER|GIVEN|GIVE)\b)/iu;
+  const sidePattern = side === "buy" ? /(?:买入|(?<![\p{L}])买(?![\p{L}])|\b(?:BID|TAKEN|TAKE)\b)/iu : /(?:卖出|(?<![\p{L}])卖(?![\p{L}])|\b(?:OFR|OFFER|GIVEN|GIVE)\b)/iu;
   const sideMatch = sidePattern.exec(line);
   const cleaned = (sideMatch ? line.slice(sideMatch.index + sideMatch[0].length) : line)
     .replace(/\d{6,12}(?:\.(?:IB|SH|SZ))?/gi, " ")

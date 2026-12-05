@@ -3,7 +3,8 @@ import {
   normalizeProtocolTransferParty,
 } from "./protocol-transfer-templates.js";
 
-const OWN_BANK_ALIASES = Object.freeze(["兴业银行股份有限公司", "兴业银行", "兴业"]);
+const OWN_BANK_ALIASES = Object.freeze(["兴业银行股份有限公司", "兴业银行", "cib"]);
+const NON_OWN_BANK_AFFILIATES = /(?:兴业证券|兴业理财|兴业基金|兴业信托|兴业国际|兴业期货|兴业租|兴业数金|兴业消费)/;
 const ROW_PATTERN = /<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/g;
 const CELL_PATTERN = /<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/g;
 const PARAGRAPH_PATTERN = /<w:p\b[^>]*>[\s\S]*?<\/w:p>/g;
@@ -273,7 +274,12 @@ function normalizeDirection(value) {
 }
 
 function isOwnBank(value = "") {
-  return OWN_BANK_ALIASES.some((alias) => matchesProtocolTransferParty(value, alias));
+  const text = String(value || "").trim();
+  if (!text || NON_OWN_BANK_AFFILIATES.test(text)) return false;
+  const key = normalizeProtocolTransferParty(text);
+  if (!key) return false;
+  if (key === "兴业") return true;
+  return OWN_BANK_ALIASES.some((alias) => matchesProtocolTransferParty(text, alias));
 }
 
 function normalizeQuantityHands(quantityHands, amountTenThousand) {

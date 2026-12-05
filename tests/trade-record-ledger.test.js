@@ -183,7 +183,77 @@ test("ledger T+1 changes cross holidays correctly and uncovered years require ma
   const trade = { id: "trade", code: "246129.SH", tradeDate: "2026-09-30", settlementSpeed: 0, settlementDate: "2026-09-30" };
   const row = { id: trade.id, source: "secondary", dirty: true, record: { 交易日: "2026-09-30", 债券代码: trade.code, "清算速度(0/1)": "1" } };
   assert.equal(applyTradeRecordRowsToState({ secondaryTrades: [trade] }, [row]).secondaryTrades[0].settlementDate, "2026-10-08");
-  const unknown = applyTradeRecordRowsToState({ secondaryTrades: [trade] }, [{ ...row, record: { ...row.record, 交易日: "2027-01-04" } }]).secondaryTrades[0];
+  const unknown = applyTradeRecordRowsToState({ secondaryTrades: [trade] }, [{ ...row, record: { ...row.record, 交易日: "2028-01-04" } }]).secondaryTrades[0];
   assert.equal(unknown.settlementDate, "");
   assert.match(unknown.parseWarnings.join("；"), /结算日期待人工确认/);
+});
+
+test("enrichment-only ledger updates preserve ledgerSentAt, blanking face value clears quantityHands, and protocol tradeDate shifts seal dates", () => {
+  const sentTrade = {
+    id: "sent-1",
+    code: "102681963.IB",
+    shortName: "26测试MTN001",
+    tradeDate: "2026-07-24",
+    negotiationDate: "2026-07-23",
+    side: "sell",
+    quantityWan: 5000,
+    settlementSpeed: 0,
+    settlementDate: "2026-07-24",
+    frontOfficeDone: true,
+    tradeStage: "ledger_sent",
+    ledgerSentAt: "2026-07-24T09:30:00.000Z",
+    tradeRecord: {
+      谈判日: "2026-07-23",
+      交易日: "2026-07-24",
+      债券代码: "102681963.IB",
+      债券简称: "26测试MTN001",
+      净价: "100.0",
+      "收益率(%)": "2.1",
+      我行方向: "卖出",
+      "面值（万元）": "5000",
+      真实交易对手: "天弘基金",
+      "清算速度(0/1)": "0",
+    },
+  };
+  const enriched = applyTradeRecordRowsToState({ secondaryTrades: [sentTrade] }, [{
+    id: sentTrade.id,
+    source: "secondary",
+    dirty: true,
+    record: { ...sentTrade.tradeRecord, 债券类型: "中期票据", 估值收益率: "2.05" },
+  }]).secondaryTrades[0];
+  assert.equal(enriched.ledgerSentAt, "2026-07-24T09:30:00.000Z");
+  assert.equal(enriched.tradeStage, "ledger_sent");
+
+  const protocol = {
+    id: "proto-1",
+    code: "281926.SH",
+    shortName: "26光交01",
+    tradeDate: "2026-09-29",
+    counterpartySealDate: "2026-09-28",
+    ownSealDate: "2026-09-28",
+    buyer: "银泰证券",
+    seller: "兴业银行",
+    price: 100.5,
+    quantityHands: 50000,
+    amountTenThousand: 5000,
+    tradeRecord: {
+      谈判日: "2026-09-29",
+      交易日: "2026-09-29",
+      债券代码: "281926.SH",
+      债券简称: "26光交01",
+      净价: "100.5",
+      我行方向: "卖出",
+      "面值（万元）": "5000",
+      真实交易对手: "银泰证券",
+    },
+  };
+  const updatedProtocol = applyTradeRecordRowsToState({ protocolTransfers: [protocol] }, [{
+    id: protocol.id,
+    source: "protocol",
+    dirty: true,
+    record: { ...protocol.tradeRecord, 交易日: "2026-10-08", "面值（万元）": "" },
+  }]).protocolTransfers[0];
+  assert.equal(updatedProtocol.quantityHands, null);
+  assert.equal(updatedProtocol.counterpartySealDate, "2026-09-29");
+  assert.equal(updatedProtocol.ownSealDate, "2026-09-30");
 });

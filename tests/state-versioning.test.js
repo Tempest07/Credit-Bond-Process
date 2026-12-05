@@ -104,22 +104,22 @@ test("fifty snapshots shrink to the latest ten while every remaining current, le
   ].map(item => item.storage.chunkId).sort());
 });
 
-test("history defaults and caps to ten with stable saved-time and insertion-order sorting", async t => {
+test("history defaults and caps to fifteen with stable saved-time and insertion-order sorting", async t => {
   const db = database(t);
   await ensureStateVersionSchema(db);
-  for (let index = 1; index <= 14; index++) {
+  for (let index = 1; index <= 18; index++) {
     insertSnapshot(db, { id: `v-${index}`, revision: index, data: "{}", savedAt: "2026-10-23T00:00:00.000Z" });
   }
   for (const limit of [undefined, null, "", "invalid", 0, 50, Infinity]) {
     assert.deepEqual((await listStateSnapshots(db, "admin", limit)).map(item => item.id),
-      Array.from({ length: 10 }, (_, index) => `v-${14 - index}`));
+      Array.from({ length: 15 }, (_, index) => `v-${18 - index}`));
   }
   assert.equal((await listStateSnapshots(db, "admin", 3.9)).length, 3);
   assert.equal((await listStateSnapshots(db, "admin", -5)).length, 1);
-  assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM user_app_state_snapshots").get().n, 14, "listing itself does not prune history");
+  assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM user_app_state_snapshots").get().n, 18, "listing itself does not prune history");
 });
 
-test("accepted and conflict saves share the ten-snapshot budget without replacing the current state on conflict", async t => {
+test("accepted and conflict saves keep separate budgets without replacing the current state on conflict", async t => {
   const db = database(t);
   await ensureStateVersionSchema(db);
   const initial = { projects: [{ id: "p", targetQuoteNote: "保留备注", bidActions: [{ type: "参团+投标" }] }], updatedAt: "2026-10-23T00:00:00Z" };
@@ -142,16 +142,21 @@ test("accepted and conflict saves share the ten-snapshot budget without replacin
   const conflict = await saveStateVersion(db, "admin", { expectedRevision: 20, data: conflictData, mirrorLegacy: true });
   assert.equal(conflict.status, "conflict");
   assert.equal(conflict.revision, 21);
-  assert.equal((await listStateSnapshots(db, "admin")).length, 10);
-  assert.equal(await readStateSnapshot(db, "admin", "old-2"), null);
+  assert.equal((await listStateSnapshots(db, "admin")).length, 11);
+  assert.notEqual(await readStateSnapshot(db, "admin", "old-2"), null);
   assert.deepEqual((await readStateSnapshot(db, "admin", conflict.snapshot.id)).data, conflictData);
   assert.deepEqual((await readStateSnapshot(db, "admin", accepted.snapshot.id)).data, accepted.data);
   assert.deepEqual(db.sql.prepare("SELECT * FROM user_app_state").all(), currentBeforeConflict);
   assert.deepEqual(db.sql.prepare("SELECT * FROM app_state").all(), legacyBeforeConflict);
   assert.deepEqual((await readStoredStateRow(db, "current", ["admin"])).data.projects, initial.projects);
+
+  const duplicateConflict = await saveStateVersion(db, "admin", { expectedRevision: 20, data: conflictData, mirrorLegacy: true });
+  assert.equal(duplicateConflict.status, "conflict");
+  assert.equal(duplicateConflict.snapshot.id, conflict.snapshot.id);
+  assert.equal((await listStateSnapshots(db, "admin")).length, 11);
 });
 
-test("migration seeds an empty history once and does not resurrect a current revision displaced by newer conflict snapshots", async t => {
+test("migration seeds an empty history once, protects accepted snapshots from conflict floods, and does not resurrect displaced revisions", async t => {
   const db = database(t);
   const original = { projects: [{ id: "p", targetQuoteNote: "保持原文" }] };
   db.sql.prepare("INSERT INTO user_app_state VALUES (?, ?, ?, ?)").run("admin", JSON.stringify(original), "2026-10-20T00:00:00Z", 7);
@@ -165,10 +170,17 @@ test("migration seeds an empty history once and does not resurrect a current rev
       savedAt: `2026-10-23T00:00:${String(index).padStart(2, "0")}Z` });
   }
   await pruneStateSnapshots(db, "admin");
+  assert.deepEqual((await readStateSnapshot(db, "admin", "admin:revision:7")).data, original);
+  assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM user_app_state_snapshots WHERE user_id = 'admin'").get().n, 6);
+  for (let index = 1; index <= 10; index++) {
+    insertSnapshot(db, { id: `accepted-${index}`, revision: 7 + index, status: "accepted", data: JSON.stringify({ ...original, step: index }),
+      savedAt: `2026-10-24T00:00:${String(index).padStart(2, "0")}Z` });
+  }
+  await pruneStateSnapshots(db, "admin");
   assert.equal(await readStateSnapshot(db, "admin", "admin:revision:7"), null);
   await ensureStateVersionSchema(db);
   await ensureStateVersionSchema(db);
-  assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM user_app_state_snapshots WHERE user_id = 'admin'").get().n, 10);
+  assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM user_app_state_snapshots WHERE user_id = 'admin'").get().n, 15);
   assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM user_app_state_snapshots WHERE user_id = 'other'").get().n, 1);
   assert.equal(await readStateSnapshot(db, "admin", "admin:revision:7"), null);
   assert.deepEqual((await readStateSnapshot(db, "other", "other:revision:9")).data, otherOriginal);

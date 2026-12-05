@@ -242,6 +242,36 @@ test("blocks generation when maker direction or template is missing", () => {
   assert.match(validation.errors.join("；"), /无法判断做市商方向/);
 });
 
+test("does not misclassify 兴业 affiliates (兴业证券/兴业理财/兴业国际) as own bank", () => {
+  const template = matchProtocolTransferTemplate("华创证券");
+  for (const affiliate of ["兴业证券", "兴业理财", "兴业国际", "兴业基金"]) {
+    const validation = validateProtocolTransferApplication({
+      tradeDate: "2026-08-12",
+      code: "280607.SH",
+      shortName: "25汉投03",
+      seller: affiliate,
+      buyer: "南方基金",
+      marketMaker: "华创证券",
+      marketMakerDirection: "buy",
+      price: 101.031,
+      quantityHands: 30000,
+    }, template);
+    assert.equal(validation.ok, false);
+    assert.match(validation.errors.join("；"), /卖方应为兴业银行/);
+  }
+  const ownBankValid = validateProtocolTransferApplication({
+    tradeDate: "2026-08-12",
+    code: "280607.SH",
+    shortName: "25汉投03",
+    seller: "兴业银行",
+    buyer: "南方基金",
+    marketMaker: "华创证券",
+    price: 101.031,
+    quantityHands: 30000,
+  }, template);
+  assert.equal(ownBankValid.ok, true);
+});
+
 async function readTemplateZip(file) {
   const buffer = await readFile(new URL(`../templates/protocol-transfer/${file}`, import.meta.url));
   return new PizZip(buffer);

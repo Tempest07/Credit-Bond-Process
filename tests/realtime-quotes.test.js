@@ -268,3 +268,47 @@ test('QB selection keeps broker quotes suspended with a neutral service explanat
   assert.equal(c.dmSuspended, true);
   assert.equal(labels.get('#realtimeQuoteRefreshButton').disabled, true);
 });
+
+test('parses single-char buy/sell intent, unlocks DM suspension on QB reset, and aborts in-flight fetch on removeQuery', async t => {
+  const parsed = parseRealtimeQuoteImportEntries("24国开01 买 2.15\n24国开02 卖 2.25");
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].alerts[0].side, "buy");
+  assert.equal(parsed[0].alerts[0].target, 2.15);
+  assert.equal(parsed[1].alerts[0].side, "sell");
+  assert.equal(parsed[1].alerts[0].target, 2.25);
+
+  const previousWindow = globalThis.window;
+  globalThis.window = { clearTimeout() {}, setTimeout: () => 1 };
+  t.after(() => { if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow; });
+  const pending = [];
+  t.mock.method(globalThis, 'fetch', (_url, init) => new Promise(resolve => pending.push({ init, resolve })));
+
+  const pauseBtn = { disabled: true, title: "paused" };
+  const refreshBtn = { disabled: true, title: "paused" };
+  const root = {
+    querySelector(selector) {
+      if (selector === "#realtimeQuotePauseButton") return pauseBtn;
+      if (selector === "#realtimeQuoteRefreshButton") return refreshBtn;
+      return null;
+    },
+  };
+  const c = sourceResetController({
+    root,
+    dmSuspended: true,
+    paused: true,
+    error: "访问已暂停",
+    getDataSourceMode: () => "qb",
+  });
+  c.resetDataSource();
+  assert.equal(c.dmSuspended, false);
+  assert.equal(c.paused, false);
+  assert.equal(c.error, "");
+  assert.equal(pauseBtn.disabled, false);
+  assert.equal(refreshBtn.disabled, false);
+  assert.equal(pending.length, 1);
+
+  const seqBefore = c.requestSequence;
+  c.removeQuery("102600001.IB");
+  assert.equal(pending[0].init.signal.aborted, true);
+  assert.ok(c.requestSequence > seqBefore);
+});

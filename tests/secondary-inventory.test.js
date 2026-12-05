@@ -226,19 +226,19 @@ test("secondary settlement preserves explicit dates and uses the market calendar
 });
 
 test("uncovered settlement dates remain pending and cannot create settled buy inventory", () => {
-  const trade = normalizeSecondaryTrade({ side: "buy", code: "246129.SH", quantityWan: 1000, tradeDate: "2027-01-04", settlementSpeed: 1 });
+  const trade = normalizeSecondaryTrade({ side: "buy", code: "246129.SH", quantityWan: 1000, tradeDate: "2028-01-04", settlementSpeed: 1 });
   assert.equal(trade.settlementDate, "");
   assert.match(trade.parseWarnings.join("；"), /结算日期待人工确认/);
-  const row = calculateShadowInventory({ secondaryTrades: [trade] }, { asOfDate: "2027-01-05" })[0];
+  const row = calculateShadowInventory({ secondaryTrades: [trade] }, { asOfDate: "2028-01-05" })[0];
   assert.equal(row.settledBuyWan, 0);
   assert.equal(row.pendingBuyWan, 1000);
-  const completed = updateSecondaryPendingTrade(trade, { settlementDate: "2027-01-06" });
-  assert.equal(completed.settlementDate, "2027-01-06");
+  const completed = updateSecondaryPendingTrade(trade, { settlementDate: "2028-01-06" });
+  assert.equal(completed.settlementDate, "2028-01-06");
   assert.doesNotMatch(completed.parseWarnings.join("；"), /结算日期待人工确认/);
   const draft = applySecondaryPendingDraftRows({ secondaryTrades: [trade] }, [{
-    id: trade.id, source: "secondary", dirty: true, settlementDate: "2027-01-07", record: trade.tradeRecord,
+    id: trade.id, source: "secondary", dirty: true, settlementDate: "2028-01-07", record: trade.tradeRecord,
   }]).secondaryTrades[0];
-  assert.equal(draft.settlementDate, "2027-01-07");
+  assert.equal(draft.settlementDate, "2028-01-07");
 });
 
 test("parses Trade-Phraser style trade elements into pending secondary trades", () => {
@@ -598,4 +598,18 @@ test("adds front-office confirmed secondary trades to the daily ledger", () => {
   assert.equal(rows[0].frontOfficePrice, "100.98");
   assert.equal(rows[0].tradeRecord["净价"], "100.98");
   assert.equal(rows[0].ledgerDate, "2026-06-18");
+});
+
+test("keeps missing settlementSpeed as null instead of 0 and orders snapshots by (snapshotDate, updatedAt)", () => {
+  const missingSpeed = normalizeSecondaryTrade({ side: "buy", code: "102680001.IB", quantityWan: 1000, tradeDate: "2026-06-18" });
+  assert.equal(missingSpeed.settlementSpeed, null);
+
+  const positions = normalizeSecondaryInventoryPositions([
+    { id: "older-date-newer-update", account: "SDR", code: "102680001.IB", shortName: "26测试MTN001", quantityWan: 9000, snapshotDate: "2026-06-18", updatedAt: "2026-06-20T12:00:00.000Z" },
+    { id: "newer-date-older-update", account: "SDR", code: "102680001.IB", shortName: "26测试MTN001", quantityWan: 5000, snapshotDate: "2026-06-19", updatedAt: "2026-06-19T08:00:00.000Z" },
+  ]);
+  const rows = calculateShadowInventory({ secondaryInventoryPositions: positions, secondaryTrades: [], secondaryOrders: [] }, { asOfDate: "2026-06-20" });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].snapshotQuantityWan, 5000);
+  assert.equal(rows[0].snapshotDate, "2026-06-19");
 });

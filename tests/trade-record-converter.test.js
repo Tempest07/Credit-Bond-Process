@@ -149,3 +149,23 @@ test("uses the original Wind formulas for files and clipboard output", () => {
     '=@IF(@B_ANAL_YIELD_CNBD(INDIRECT("RC[-5]",FALSE),INDIRECT("RC[-7]",FALSE)-1,1)=0,"-",B_ANAL_YIELD_CNBD(INDIRECT("RC[-5]",FALSE),INDIRECT("RC[-7]",FALSE)-1,1))',
   );
 });
+
+test("resolves cross-year trade dates by nearest year and ignores 'to' inside bond tickers", () => {
+  const decToJan = parseTradeRecordLine(
+    "【中诚】 25AUTO01 102580001.IB 2.10 3000 01.04+0 兴业银行 to 天弘基金",
+    new Date(2026, 11, 29),
+    bankName,
+  );
+  assert.equal(decToJan.trade["交易日"], "2027-01-04");
+  assert.equal(decToJan.trade["我行方向"], "卖出");
+  assert.equal(decToJan.trade["真实交易对手"], "天弘基金");
+
+  const janToDec = parseTradeRecordLine(
+    "【中诚】 25AUTO01 102580001.IB 2.10 3000 12.31+0 兴业银行 to 天弘基金",
+    new Date(2027, 0, 2),
+    bankName,
+  );
+  assert.equal(janToDec.trade["交易日"], "2026-12-31");
+  assert.equal(janToDec.trade["我行方向"], "卖出");
+  assert.equal(janToDec.trade["真实交易对手"], "天弘基金");
+});

@@ -8,6 +8,7 @@ import {
   hasUnsubmittedBidChanges,
   applyGuidancePricing,
   applyIssuanceAdvertisement,
+  applySemanticIssuanceResult,
   buildAwardResultText,
   buildBidPositionText,
   buildPrepaymentNumber,
@@ -1504,4 +1505,63 @@ test("mutual-allocation bids independently use total scale without inventing act
     assert.ok(fillBidAtUpperLimit({ ...project, tranches: [{ ...project.tranches[0], allocationNote }, project.tranches[1]] }, 0).issue);
   }
   assert.ok(fillBidAtUpperLimit({ ...project, tranches: [{ ...project.tranches[0], suggestedRatio: 0 }, project.tranches[1]] }, 0).issue);
+});
+
+test("sorts unsorted bid levels ascending when estimating winning awards and preserves unconfirmed payment dates on strict semantic apply", () => {
+  const ad = "【发行结果】26测试MTN009，代码：102689001，期限3年，规模10亿，票面1.80%，边际倍数2倍";
+  const baseProject = normalizeProjectRecord({
+    shortName: "26测试MTN009",
+    venue: "银行间",
+    cutoffAt: "2026-06-11T18:00",
+    tranches: [{
+      shortName: "26测试MTN009",
+      durationText: "3年",
+      suggestedRatio: 20,
+      bidLevels: [
+        { bidRate: 1.85, bidAmount: 0.8 },
+        { bidRate: 1.80, bidAmount: 1.0 },
+        { bidRate: 1.75, bidAmount: 1.5 },
+      ],
+    }],
+  });
+  const project = applyIssuanceAdvertisement(baseProject, ad, new Date("2026-06-11T18:30:00+08:00"));
+  assert.equal(project.tranches[0].winningAmountWan, 18000);
+  assert.equal(project.tranches[0].paymentDate, "2026-06-12");
+
+  const semanticApplied = applySemanticIssuanceResult(baseProject, {
+    canApply: true,
+    errors: [],
+    items: [{
+      trancheId: baseProject.tranches[0].id,
+      securityCode: "102689001",
+      issueScale: 10,
+      couponRate: 1.80,
+      marginalMultiple: 2,
+      paymentDate: "",
+    }],
+  }, ad);
+  assert.equal(semanticApplied.tranches[0].paymentDate, "");
+  assert.equal(semanticApplied.tranches[0].paymentDateUnconfirmed, true);
+  assert.equal(normalizeProjectRecord(semanticApplied).tranches[0].paymentDate, "");
+
+  const confirmed = applyIssuanceAdvertisement(semanticApplied, `${ad}，缴款日：6月15日`, new Date("2026-06-11T18:30:00+08:00"));
+  assert.equal(confirmed.tranches[0].paymentDate, "2026-06-15");
+  assert.equal(confirmed.tranches[0].paymentDateUnconfirmed, undefined);
+});
+
+test("suggestProjectCutoff skips 簿记管理人 text, picks end time in range, and resolves cross-year nearest date", () => {
+  const suggestion = suggestProjectCutoff(
+    {
+      venue: "银行间",
+      sourceText: "簿记管理人：中信证券，簿记时间：1月5日 9:00-17:30，感谢支持！",
+    },
+    new Date("2026-12-28T10:00:00+08:00"),
+  );
+  assert.equal(suggestion.cutoffAt, "2027-01-05T17:30");
+
+  const earlyJan = parseIssuanceAdvertisement(
+    "【发行结果】26跨年MTN001，代码：102689999，期限3年，规模5亿，票面1.90%，缴款日期：12月31日",
+    new Date("2027-01-02T10:00:00+08:00"),
+  );
+  assert.equal(earlyJan.items[0].paymentDate, "2026-12-31");
 });

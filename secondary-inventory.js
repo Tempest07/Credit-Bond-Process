@@ -938,7 +938,7 @@ function latestInventoryPositions(positions = []) {
   for (const position of normalizeSecondaryInventoryPositions(positions)) {
     const key = positionKey(position);
     const current = latest.get(key);
-    if (!current || position.snapshotDate >= current.snapshotDate || position.updatedAt > current.updatedAt) latest.set(key, position);
+    if (!current || position.snapshotDate > current.snapshotDate || (position.snapshotDate === current.snapshotDate && position.updatedAt > current.updatedAt)) latest.set(key, position);
   }
   return [...latest.values()];
 }
@@ -1200,8 +1200,11 @@ function normalizeSecondaryTradeCategory(category, sourceType = "", code = "") {
 }
 
 function normalizeSettlementSpeed(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? Math.trunc(number) : 0;
+  if (value === "" || value === null || value === undefined) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  const number = Number(text);
+  return Number.isFinite(number) && number >= 0 ? Math.trunc(number) : null;
 }
 
 function normalizeDate(value = "") {

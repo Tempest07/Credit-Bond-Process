@@ -308,7 +308,7 @@ function fillMissingDefaultPaymentDates(project) {
   if (!paymentDate) return project;
   let changed = false;
   const tranches = project.tranches.map((tranche) => {
-    if (!isWinningTranche(tranche) || tranche.paymentDate || tranche.paymentCompleted) return tranche;
+    if (!isWinningTranche(tranche) || tranche.paymentDate || tranche.paymentCompleted || tranche.paymentDateUnconfirmed) return tranche;
     changed = true;
     return { ...tranche, paymentDate };
   });
@@ -648,6 +648,13 @@ function applyParsedIssuanceResult(project, parsed, advertisement, referenceDate
       winningAmountWan: fullyReallocated ? 0 : tranche.winningAmountWan,
       revenueBp: fullyReallocated ? null : tranche.revenueBp,
       paymentDate: fullyReallocated ? "" : match.paymentDate || tranche.paymentDate,
+      paymentDateUnconfirmed: fullyReallocated
+        ? false
+        : match.paymentDate
+          ? false
+          : strict
+            ? !tranche.paymentDate
+            : Boolean(tranche.paymentDateUnconfirmed),
       startDate: fullyReallocated ? "" : match.startDate || tranche.startDate,
       prepaymentNumber: fullyReallocated ? "" : tranche.prepaymentNumber,
       prepaymentRecordedAt: fullyReallocated ? "" : tranche.prepaymentRecordedAt,
@@ -944,6 +951,7 @@ function normalizeTranche(input = {}) {
     fullMarketMultiple: numberOrNull(input.fullMarketMultiple),
     marginalMultiple: numberOrNull(input.marginalMultiple),
     paymentDate: String(input.paymentDate || "").trim(),
+    ...(Boolean(input.paymentDateUnconfirmed) && !String(input.paymentDate || "").trim() ? { paymentDateUnconfirmed: true } : {}),
     prepaymentNumber,
     prepaymentRecordedAt: prepaymentNumber ? String(input.prepaymentRecordedAt || "").trim() : "",
     startDate: String(input.startDate || "").trim(),
@@ -1313,13 +1321,18 @@ function estimateWinningAmountWan(bidRate, bidAmountYi, couponRate, marginalMult
 function estimateWinningLevelsWan(levels = [], couponRate, marginalMultiple, capWan = null) {
   const coupon = numberOrNull(couponRate);
   if (!Number.isFinite(coupon)) return null;
-  const cap = numberOrNull(capWan);
-  let remainingCap = Number.isFinite(cap) && cap > 0 ? cap : Infinity;
-  let total = 0;
+  const parsed = [];
   for (const level of levels) {
     const rate = numberOrNull(level.bidRate);
     const amountYi = numberOrNull(level.bidAmount);
     if (!Number.isFinite(rate) || !Number.isFinite(amountYi) || amountYi <= 0) return null;
+    parsed.push({ rate, amountYi });
+  }
+  parsed.sort((left, right) => left.rate - right.rate);
+  const cap = numberOrNull(capWan);
+  let remainingCap = Number.isFinite(cap) && cap > 0 ? cap : Infinity;
+  let total = 0;
+  for (const { rate, amountYi } of parsed) {
     if (rate - coupon > RATE_EPSILON) continue;
     if (remainingCap <= 0) continue;
 
@@ -1412,15 +1425,33 @@ function inferRelativeDate(value, referenceDate) {
   return localDate(date);
 }
 
+function nearestCalendarDate(month, day, referenceDate) {
+  const reference = new Date(referenceDate);
+  if (Number.isNaN(reference.getTime())) return "";
+  const refYear = reference.getFullYear();
+  const candidates = [refYear, refYear + 1, refYear - 1]
+    .map((year) => {
+      const date = new Date(year, month - 1, day);
+      return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null;
+    })
+    .filter(Boolean);
+  if (!candidates.length) return "";
+  candidates.sort((left, right) => Math.abs(left - reference) - Math.abs(right - reference));
+  return localDate(candidates[0]);
+}
+
 function inferPaymentDate(day, month, referenceDate) {
   const reference = new Date(referenceDate);
+  if (Number.isNaN(reference.getTime())) return "";
+  if (month) return nearestCalendarDate(month, day, reference);
   let year = reference.getFullYear();
-  let targetMonth = month || (day < reference.getDate() ? reference.getMonth() + 2 : reference.getMonth() + 1);
+  let targetMonth = day < reference.getDate() ? reference.getMonth() + 2 : reference.getMonth() + 1;
   if (targetMonth > 12) {
     targetMonth -= 12;
     year += 1;
   }
-  if (month && month < reference.getMonth() + 1) year += 1;
+  const date = new Date(year, targetMonth - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== targetMonth - 1 || date.getDate() !== day) return "";
   return `${year}-${String(targetMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
@@ -1455,17 +1486,26 @@ function addBusinessDays(value, days, market = "IB") {
 
 function parseExplicitCutoff(text, referenceDate, defaultTime) {
   const normalized = String(text || "");
-  const relevantLine = normalized.split(/\r?\n/).find((line) => /(截标|簿记)/.test(line)) || "";
+  const lines = normalized.split(/\r?\n/);
+  const relevantLine = lines.find((line) =>
+    /(截标|簿记)/.test(line)
+    && (!/簿记管理人/.test(line) || /(截标|簿记(?:建档)?(?:时间|截止)|([01]?\d|2[0-3])[:：]\d{2})/.test(line)),
+  ) || "";
   if (!relevantLine) return "";
-  const timeMatch = relevantLine.match(/([01]?\d|2[0-3])[:：](\d{2})/);
+  const rangeMatch = relevantLine.match(/([01]?\d|2[0-3])[:：](\d{2})\s*[-~～至—–]+\s*([01]?\d|2[0-3])[:：](\d{2})/);
+  const timeMatch = rangeMatch
+    ? [rangeMatch[0], rangeMatch[3], rangeMatch[4]]
+    : relevantLine.match(/([01]?\d|2[0-3])[:：](\d{2})/);
   const time = timeMatch ? `${String(timeMatch[1]).padStart(2, "0")}:${timeMatch[2]}` : defaultTime;
   const iso = relevantLine.match(/(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?/);
-  if (iso) return `${iso[1]}-${String(iso[2]).padStart(2, "0")}-${String(iso[3]).padStart(2, "0")}T${time}`;
+  if (iso) {
+    const isoDate = normalizeCutoffDate(`${iso[1]}-${iso[2]}-${iso[3]}`);
+    return isoDate ? `${isoDate}T${time}` : "";
+  }
   const monthDay = relevantLine.match(/(\d{1,2})月(\d{1,2})日/);
   if (monthDay) {
-    let year = new Date(referenceDate).getFullYear();
-    if (Number(monthDay[1]) < new Date(referenceDate).getMonth() + 1) year += 1;
-    return `${year}-${String(monthDay[1]).padStart(2, "0")}-${String(monthDay[2]).padStart(2, "0")}T${time}`;
+    const resolved = nearestCalendarDate(Number(monthDay[1]), Number(monthDay[2]), referenceDate);
+    return resolved ? `${resolved}T${time}` : "";
   }
   const relative = relevantLine.match(/(今天|今日|明天|明日)/)?.[1];
   if (relative) {

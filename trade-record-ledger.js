@@ -3,7 +3,7 @@ import {
   normalizeTradeRecord,
 } from "./trade-record-converter.js";
 import { marketDataProvenance } from './market-data-source.js';
-import { settlementDateAfterEdit, settlementDateWarnings } from './bond-settlement-calendar.js';
+import { settlementDateAfterEdit, settlementDateWarnings, shiftBondBusinessDays } from './bond-settlement-calendar.js';
 
 export function secondaryTradeRecordForOutput(trade = {}) {
   const record = normalizeTradeRecord(trade.tradeRecord || {});
@@ -129,16 +129,37 @@ export function applyTradeRecordRowsToState(state = {}, rows = []) {
       tradeDate, settlementSpeed: normalizedSettlementSpeed, code,
       ...(Object.hasOwn(row, "settlementDate") ? { settlementDate: row.settlementDate } : {}),
     });
+    const nextQuantityWan = numberValue(record["面值（万元）"]) ?? 0;
+    const nextSide = direction === "买入" ? "buy" : direction === "卖出" ? "sell" : "unknown";
+    const nextYield = numberValue(record["收益率(%)"]);
+    const prevPrice = String(trade.price || trade.frontOfficePrice || trade.tradeRecord?.["净价"] || "");
+    const prevYield = trade.yieldRate ?? numberValue(trade.tradeRecord?.["收益率(%)"]);
+    const prevCounterparty = String(trade.counterparty || trade.tradeRecord?.["真实交易对手"] || "");
+    const prevIntermediary = String(trade.intermediary || trade.tradeRecord?.["中介"] || "");
+    const prevAccount = String(trade.account || trade.tradeRecord?.["组合"] || "");
+    const coreChanged = code !== String(trade.code || "")
+      || nextSide !== String(trade.side || "")
+      || nextQuantityWan !== (Number(trade.quantityWan) || 0)
+      || String(record["净价"] || "") !== prevPrice
+      || nextYield !== prevYield
+      || tradeDate !== dateText(trade.tradeDate)
+      || negotiationDate !== dateText(trade.negotiationDate)
+      || normalizedSettlementSpeed !== (trade.settlementSpeed ?? null)
+      || settlementDate !== String(trade.settlementDate || "")
+      || String(record["真实交易对手"] || "") !== prevCounterparty
+      || String(record["中介"] || "") !== prevIntermediary
+      || String(record["组合"] || "") !== prevAccount;
+    const keepSent = Boolean(trade.ledgerSentAt) && !coreChanged;
     return {
       ...trade,
       code,
       shortName: record["债券简称"],
       account: record["组合"],
-      side: direction === "买入" ? "buy" : direction === "卖出" ? "sell" : "unknown",
-      quantityWan: numberValue(record["面值（万元）"]) ?? 0,
+      side: nextSide,
+      quantityWan: nextQuantityWan,
       price: record["净价"],
       frontOfficePrice: record["净价"],
-      yieldRate: numberValue(record["收益率(%)"]),
+      yieldRate: nextYield,
       negotiationDate,
       tradeDate,
       ledgerDate: tradeDate,
@@ -151,8 +172,8 @@ export function applyTradeRecordRowsToState(state = {}, rows = []) {
       tradeRecord: record,
       tradeRecordSources: normalizeFieldSources(row.fieldSources),
       tradeRecordDm: normalizeDmLookup(row.dmLookup),
-      ledgerSentAt: "",
-      tradeStage: "front_office_done",
+      ledgerSentAt: keepSent ? trade.ledgerSentAt : "",
+      tradeStage: keepSent ? (trade.tradeStage || "sent") : "front_office_done",
       updatedAt: now,
     };
   });
@@ -160,16 +181,25 @@ export function applyTradeRecordRowsToState(state = {}, rows = []) {
     const row = dirtyRows.get(`protocol:${transfer.id}`);
     if (!row) return transfer;
     const record = normalizeTradeRecord(row.record || {});
+    const prevTradeDate = dateText(transfer.tradeDate);
+    const nextTradeDate = dateText(record["交易日"]) || prevTradeDate;
+    const tradeDateChanged = Boolean(nextTradeDate && nextTradeDate !== prevTradeDate);
+    const parsedAmount = numberValue(record["面值（万元）"]);
+    const rawAmountText = String(record["面值（万元）"] ?? "").trim();
     return {
       ...transfer,
       code: normalizeCode(record["债券代码"]) || String(transfer.code || ""),
       shortName: record["债券简称"],
-      tradeDate: dateText(record["交易日"]) || dateText(transfer.tradeDate),
+      tradeDate: nextTradeDate,
+      ...(tradeDateChanged ? {
+        counterpartySealDate: shiftBondBusinessDays(nextTradeDate, -2, "IB"),
+        ownSealDate: shiftBondBusinessDays(nextTradeDate, -1, "IB"),
+      } : {}),
       price: record["净价"],
-      amountTenThousand: numberValue(record["面值（万元）"]),
-      quantityHands: Number.isFinite(numberValue(record["面值（万元）"]))
-        ? Math.round(numberValue(record["面值（万元）"]) * 10)
-        : transfer.quantityHands,
+      amountTenThousand: parsedAmount,
+      quantityHands: Number.isFinite(parsedAmount)
+        ? Math.round(parsedAmount * 10)
+        : rawAmountText === "" ? null : transfer.quantityHands,
       tradeRecord: record,
       tradeRecordSources: normalizeFieldSources(row.fieldSources),
       tradeRecordDm: normalizeDmLookup(row.dmLookup),

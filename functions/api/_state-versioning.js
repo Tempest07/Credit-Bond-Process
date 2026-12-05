@@ -8,6 +8,7 @@ import { assertStateCapacity } from "./_state-capacity.js";
 import { ensureStateChunksSchema, prepareStoredState, pruneStateChunks, readStoredStateRow, stateChunkStatements } from "../../state-storage.js";
 
 const SNAPSHOT_RETENTION = 10;
+const CONFLICT_SNAPSHOT_RETENTION = 5;
 
 export async function ensureStateVersionSchema(db) {
   await ensureStateChunksSchema(db);
@@ -216,8 +217,9 @@ export async function saveStateVersion(db, userId, options = {}) {
   };
 }
 
-export async function listStateSnapshots(db, userId, limit = SNAPSHOT_RETENTION) {
-  const safeLimit = Math.max(1, Math.min(Math.floor(Number(limit)) || SNAPSHOT_RETENTION, SNAPSHOT_RETENTION));
+export async function listStateSnapshots(db, userId, limit = SNAPSHOT_RETENTION + CONFLICT_SNAPSHOT_RETENTION) {
+  const maxLimit = SNAPSHOT_RETENTION + CONFLICT_SNAPSHOT_RETENTION;
+  const safeLimit = Math.max(1, Math.min(Math.floor(Number(limit)) || maxLimit, maxLimit));
   const result = await db.prepare(`
     SELECT
       id, revision, base_revision, saved_at, status, save_reason,
@@ -240,6 +242,21 @@ export async function readStateSnapshot(db, userId, snapshotId) {
 }
 
 async function saveConflictSnapshot(db, userId, options) {
+  const normalizedBaseRevision = Number.isInteger(options.baseRevision) ? options.baseRevision : null;
+  const latestConflict = await db.prepare(`
+    SELECT id, revision, base_revision, data, saved_at, status, save_reason,
+      client_id, client_label, restored_from_snapshot_id, summary_json, byte_size
+    FROM user_app_state_snapshots
+    WHERE user_id = ?1 AND status = 'conflict'
+    ORDER BY saved_at DESC, rowid DESC
+    LIMIT 1
+  `).bind(userId).first();
+  if (latestConflict && (latestConflict.base_revision ?? null) === normalizedBaseRevision) {
+    const hydrated = await readStoredStateRow(db, "snapshot", [userId, latestConflict.id]);
+    if (hydrated?.data && statePayloadEquals(hydrated.data, options.data)) {
+      return snapshotMetadata(latestConflict);
+    }
+  }
   const savedAt = new Date().toISOString();
   const serialized = JSON.stringify(options.data);
   assertStateCapacity(serialized, []);
@@ -288,13 +305,25 @@ export async function pruneStateSnapshots(db, userId) {
   await db.prepare(`
     DELETE FROM user_app_state_snapshots
     WHERE user_id = ?1
+      AND status = 'accepted'
       AND id NOT IN (
         SELECT id FROM user_app_state_snapshots
-        WHERE user_id = ?1
+        WHERE user_id = ?1 AND status = 'accepted'
         ORDER BY saved_at DESC, rowid DESC
         LIMIT ?2
       )
   `).bind(userId, SNAPSHOT_RETENTION).run();
+  await db.prepare(`
+    DELETE FROM user_app_state_snapshots
+    WHERE user_id = ?1
+      AND status <> 'accepted'
+      AND id NOT IN (
+        SELECT id FROM user_app_state_snapshots
+        WHERE user_id = ?1 AND status <> 'accepted'
+        ORDER BY saved_at DESC, rowid DESC
+        LIMIT ?2
+      )
+  `).bind(userId, CONFLICT_SNAPSHOT_RETENTION).run();
   await pruneStateChunks(db);
 }
 
