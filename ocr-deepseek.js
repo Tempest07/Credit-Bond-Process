@@ -64,8 +64,24 @@ function visionMessages(messages) {
     if (message.role !== 'user' || !Array.isArray(message.content) || message.content.length > 12) throw failure('INPUT', 400, 'OCR 图片必须放在用户消息中。');
     return { role: 'user', content: message.content.map(part => {
       if (part?.type === 'text' && typeof part.text === 'string') { textLength += part.text.length; return { type: 'text', text: part.text }; }
-      const url = part?.image_url?.url;
-      if (part?.type !== 'image_url' || typeof url !== 'string' || url.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64) {
+      if (part?.type !== 'image_url' || !part.image_url) {
+        throw failure('INPUT', 400, 'OCR 只接受大小受限的内嵌图片。');
+      }
+      if (part.image_url.bytes instanceof Uint8Array) {
+        const rawBytes = part.image_url.bytes;
+        const mimeMatch = String(part.image_url.mimeType || '').toLowerCase().match(/^image\/(jpeg|png|webp)$/);
+        if (!mimeMatch || !rawBytes.byteLength) throw failure('INPUT', 400, 'OCR 图片格式无效。');
+        imageCount++; imageBytes += rawBytes.byteLength;
+        if (imageCount > 6 || imageBytes > MAX_IMAGE_BYTES) throw failure('INPUT', 413, 'OCR 图片过大，请裁剪或分批识别。');
+        const dimensions = inspectProjectScreenshotImageHeader(rawBytes);
+        if (!dimensions?.width || !dimensions.height || dimensions.format !== mimeMatch[1]) throw failure('INPUT', 400, 'OCR 图片内容无效。');
+        if (Math.max(dimensions.width, dimensions.height) > 8192 || dimensions.width * dimensions.height > 18000000) {
+          throw failure('INPUT', 413, 'OCR 图片尺寸过大，请裁剪至最长边 8192 像素以内。');
+        }
+        return { type: 'image_url', image_url: { url: `data:image/${mimeMatch[1]};base64,${bytesToBase64(rawBytes)}`, detail: 'original' } };
+      }
+      const url = part.image_url.url;
+      if (typeof url !== 'string' || url.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64) {
         throw failure('INPUT', 400, 'OCR 只接受大小受限的内嵌图片。');
       }
       const match = url.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
@@ -74,7 +90,8 @@ function visionMessages(messages) {
       try { binary = atob(match[2]); } catch { throw failure('INPUT', 400, 'OCR 图片编码无效。'); }
       imageCount++; imageBytes += binary.length;
       if (imageCount > 6 || imageBytes > MAX_IMAGE_BYTES) throw failure('INPUT', 413, 'OCR 图片过大，请裁剪或分批识别。');
-      const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+      const bytes = new Uint8Array(binary.length);
+      for (let idx = 0; idx < binary.length; idx++) bytes[idx] = binary.charCodeAt(idx);
       const dimensions = inspectProjectScreenshotImageHeader(bytes);
       if (!dimensions?.width || !dimensions.height || dimensions.format !== match[1]) throw failure('INPUT', 400, 'OCR 图片内容无效。');
       if (Math.max(dimensions.width, dimensions.height) > 8192 || dimensions.width * dimensions.height > 18000000) {
@@ -85,6 +102,12 @@ function visionMessages(messages) {
   });
   if (!imageCount || textLength > 64000) throw failure('INPUT', 400, 'OCR 需要图片，且文字不得超过长度限制。');
   return output;
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
 }
 
 async function boundedJson(response, signal) {

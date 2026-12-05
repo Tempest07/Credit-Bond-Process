@@ -68,7 +68,10 @@ test('authentication, same origin, ownership, body and receipt version gates run
 test('processing and explicit remote authorization/key gates cannot fall back to another purpose', async t => {
   const h = await fixture(t);
   h.env.AI_PROCESSING_APPROVED = 'false'; assert.equal((await h.request()).status, 503);
-  h.env.AI_PROCESSING_APPROVED = 'true'; delete h.env.DEEPSEEK_OCR_API_KEY;
+  h.env.AI_PROCESSING_APPROVED = 'true'; h.env.OCR_AI_PROVIDER = 'legacy';
+  assert.equal((await h.request()).status, 503);
+  delete h.env.OCR_AI_PROVIDER;
+  delete h.env.DEEPSEEK_OCR_API_KEY;
   assert.equal((await h.request()).status, 503);
   assert.equal(h.calls.length, 0);
   h.env.DEEPSEEK_OCR_API_KEY = key;

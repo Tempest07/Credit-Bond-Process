@@ -275,9 +275,16 @@ export async function processPaymentReceiptQueueJob(env, job = {}) {
     console.log(JSON.stringify({event:'payment_receipt_library_rebuild',rebuildId:result.rebuild?.id,totalFiles:result.rebuild?.totalFiles,reused:result.reused}));
     return result;
   }
-  return job.kind === "email"
-    ? processPaymentReceiptEmail(env, job)
-    : processPaymentReceiptFile(env, job);
+  try {
+    return job.kind === "email"
+      ? await processPaymentReceiptEmail(env, job)
+      : await processPaymentReceiptFile(env, job);
+  } catch (error) {
+    if (error && (error.nonRetryable === true || error.retryable === false)) {
+      error.permanent = true;
+    }
+    throw error;
+  }
 }
 
 export async function reconcileStalePaymentReceiptJobs(env, now = new Date()) {
@@ -312,6 +319,11 @@ export async function reconcileStalePaymentReceiptJobs(env, now = new Date()) {
     FROM payment_receipt_batches
     WHERE processing_status IN ('received', 'queued', 'processing', 'error')
       AND updated_at < ?1
+      AND NOT EXISTS (
+        SELECT 1 FROM payment_receipt_events e
+        WHERE e.batch_id = payment_receipt_batches.id
+          AND e.event_type = 'email_attachments_extracted'
+      )
     ORDER BY updated_at
     LIMIT ?2
   `).bind(cutoff, RECONCILE_LIMIT).all();

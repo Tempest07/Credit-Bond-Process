@@ -122,9 +122,7 @@ export async function finalizePaymentReceiptRebuild(env, ownerUserId, rebuildId)
 
 function changed(result){return Number(result?.meta?.changes??result?.changes??0);}
 function rebuildFence(){
-  return `(SELECT COUNT(*) FROM payment_receipt_files owned_file JOIN payment_receipt_batches owned_batch ON owned_batch.id=owned_file.batch_id
-    WHERE owned_batch.owner_user_id=?1 AND owned_file.id IN (SELECT value FROM json_each(?3)))=json_array_length(?3)
-    AND NOT EXISTS (SELECT 1 FROM payment_receipt_files run_file JOIN payment_receipt_batches run_batch ON run_batch.id=run_file.batch_id
+  return `NOT EXISTS (SELECT 1 FROM payment_receipt_files run_file JOIN payment_receipt_batches run_batch ON run_batch.id=run_file.batch_id
     WHERE run_batch.owner_user_id=?1 AND run_file.id IN (SELECT value FROM json_each(?3))
       AND (run_file.processing_status NOT IN ('processed','review','error') OR
         COALESCE(json_extract(CASE WHEN json_valid(run_file.grouping_json) THEN run_file.grouping_json ELSE '{}' END,'$.processing.rebuildId'),'')<>?2))`;

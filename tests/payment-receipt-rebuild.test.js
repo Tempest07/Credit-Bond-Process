@@ -243,3 +243,18 @@ test('ambiguous or unidentified pages stay reviewable while clear unrelated noti
     if(item.expected==='review')assert.equal(result.status,'review');
   }
 });
+
+test('deleting a file during rebuild does not deadlock status settlement or finalization',async t=>{
+  const h=await fixture(t),run=await requestPaymentReceiptRebuild(h.env,'admin',{fileIds:['a','b']});
+  h.DB.sql.prepare("UPDATE payment_receipt_files SET processing_status='processed',error_message='' WHERE id='a'").run();
+  h.DB.sql.prepare("DELETE FROM payment_receipt_matches WHERE receipt_id='r-b'").run();
+  h.DB.sql.prepare("DELETE FROM payment_receipts WHERE file_id='b'").run();
+  h.DB.sql.prepare("DELETE FROM payment_receipt_files WHERE id='b'").run();
+  const state=await readPaymentReceiptRebuild(h.DB,'admin',run.rebuild.id);
+  assert.equal(state.status,'completed');
+  assert.equal(state.missingFiles,1);
+  assert.equal(state.finalizing,true);
+  const settled=await finalizePaymentReceiptRebuild(h.env,'admin',run.rebuild.id);
+  assert.ok(settled);
+  assert.equal((await readPaymentReceiptRebuild(h.DB,'admin',run.rebuild.id)).finalized,true);
+});

@@ -33,7 +33,8 @@ export async function onRequestPost(context) {
     await ensurePaymentReceiptSchema(context.env.DB);
     const file = await readOwnedFile(context.env.DB, auth.user.id, context.params.id);
     if (!file) return json({ error: "未找到原始缴款单附件" }, 404);
-    if (!["processed", "review", "error"].includes(String(file.processing_status || ""))) {
+    if (!["processed", "review", "error"].includes(String(file.processing_status || ""))
+      || !["processed", "review", "error"].includes(String(file.batch_status || ""))) {
       throw httpError(409, "PDF 仍在自动处理，完成后才能人工修正拆页");
     }
     const expectedUpdatedAt = String(body.expectedUpdatedAt || "");
@@ -161,7 +162,7 @@ export async function onRequestOptions() {
 
 async function readOwnedFile(db, ownerUserId, fileId) {
   return db.prepare(`
-    SELECT f.*, b.received_date, b.sender, b.subject, b.received_at
+    SELECT f.*, b.received_date, b.sender, b.subject, b.received_at, b.processing_status AS batch_status
     FROM payment_receipt_files f
     JOIN payment_receipt_batches b ON b.id = f.batch_id
     WHERE b.owner_user_id = ?1 AND f.id = ?2
@@ -229,6 +230,11 @@ async function claimManualRegroup(db, fileId, expectedUpdatedAt, leaseAt) {
     UPDATE payment_receipt_files
     SET processing_status = 'regrouping', error_message = '', updated_at = ?1
     WHERE id = ?2 AND updated_at = ?3 AND processing_status IN ('processed', 'review', 'error')
+      AND EXISTS (
+        SELECT 1 FROM payment_receipt_batches b
+        WHERE b.id = payment_receipt_files.batch_id
+          AND b.processing_status IN ('processed', 'review', 'error')
+      )
   `).bind(leaseAt, fileId, expectedUpdatedAt).run();
   return Number(result?.meta?.changes ?? result?.changes ?? 0) > 0;
 }
@@ -331,6 +337,13 @@ async function replaceReceiptRows(db, input) {
         input.file.batch_id,JSON.stringify(receipt.inheritedReview),input.createdAt));
   }
   const hasUnmatched = input.receipts.some((receipt) => !receipt.preservedMatch);
+  let previousProcessing = null;
+  try {
+    const parsedPrev = JSON.parse(String(input.file.grouping_json || "{}"));
+    if (parsedPrev && typeof parsedPrev.processing === "object" && parsedPrev.processing) {
+      previousProcessing = parsedPrev.processing;
+    }
+  } catch {}
   const grouping = {
     version: 2,
     source: "manual",
@@ -339,6 +352,7 @@ async function replaceReceiptRows(db, input) {
     uncertainPages: [],
     correctedAt: input.createdAt,
     correctedBy: input.ownerUserId,
+    ...(previousProcessing ? { processing: previousProcessing } : {}),
   };
   const fileMessage = !input.receipts.length
     ? "已人工确认该附件全部为空白页"

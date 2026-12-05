@@ -151,11 +151,13 @@ export async function readPaymentReceiptRebuild(db, ownerUserId, rebuildId = '')
     .bind(ownerUserId,targetIds).first();
   const failedFiles = files.filter(file => file.failed).length;
   const completedFiles = files.filter(file => !ACTIVE.has(file.status) && !file.failed).length;
+  const missingFiles = Math.max(0, fileIds.length - files.length);
+  const allSettled = completedFiles + failedFiles + missingFiles === fileIds.length;
   const finalized=Boolean(await db.prepare(`SELECT id FROM payment_receipt_events WHERE id=?1 AND owner_user_id=?2 AND event_type='library_rebuild_completed'`)
     .bind(event.id+':completed',ownerUserId).first());
-  return { id:event.id, startedAt:event.created_at, status:completedFiles+failedFiles===fileIds.length ? (failedFiles ? 'completed_with_errors':'completed'):'processing',
-    finalized,finalizing:completedFiles+failedFiles===fileIds.length && !finalized,
-    totalFiles:fileIds.length, completedFiles, failedFiles,
+  return { id:event.id, startedAt:event.created_at, status:allSettled ? (failedFiles ? 'completed_with_errors':'completed'):'processing',
+    finalized,finalizing:allSettled && !finalized,
+    totalFiles:fileIds.length, completedFiles, failedFiles, missingFiles,
     queuedFiles:files.filter(file => ['received','queued','reprocess_requested'].includes(file.status)).length,
     processingFiles:files.filter(file => ['processing','regrouping'].includes(file.status)).length,
     totalPages:files.reduce((total,file)=>total+file.totalPages,0),

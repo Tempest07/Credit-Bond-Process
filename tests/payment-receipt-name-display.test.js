@@ -207,3 +207,24 @@ test('accepted vision removes an earlier OCR name conflict but retains a real co
     readings: { ...evidence.readings, nameField: '26另一MTN001' } } };
   assert.match(resolve(wrong).warning, /发行人/);
 });
+
+test('manual identity review displays non-standard ABS plan/class names without strict bond-name rejection', () => {
+  const resolve = createPaymentReceiptNameResolver([]);
+  const receipt = {
+    bondShortName: '国君-兴业',
+    securityCode: '268801',
+    sourcePages: [1],
+    identityReview: {
+      status: 'verified',
+      source: 'manual',
+      name: '国君-兴业2026年第1期优A',
+      code: '268801',
+      pageNumber: 1,
+      acceptedAt: '2026-10-28T00:00:00Z',
+      reviewId: 'manual-abs-1',
+    },
+  };
+  const resolved = resolve(receipt);
+  assert.equal(resolved.title, '国君-兴业2026年第1期优A');
+  assert.equal(resolved.source, 'manual-review');
+});

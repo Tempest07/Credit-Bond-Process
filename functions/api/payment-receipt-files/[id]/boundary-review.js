@@ -19,8 +19,10 @@ export async function onRequestPost(context){
     const body=await readBody(context.request);
     if(body.action!==undefined&&body.action!=='preview')throw fail(400,'联合复核仅支持生成建议');
     if(String(context.env.AI_PROCESSING_APPROVED).trim().toLowerCase()!=='true')throw fail(503,'缴款单图像识别尚未启用');
+    const ocrProvider=String(context.env.OCR_AI_PROVIDER||'').trim().toLowerCase();
+    if(ocrProvider==='legacy')throw fail(503,'缴款单图像识别已切换为传统模式，联合复核不可用');
     // This operation is expressly assigned to the independent OCR credential.
-    const ai=selectDeepSeekOcr({...context.env,OCR_AI_PROVIDER:'deepseek'},{fetchImpl:context.fetchImpl,signal:context.request.signal});
+    const ai=selectDeepSeekOcr({...context.env,OCR_AI_PROVIDER:ocrProvider||'deepseek'},{fetchImpl:context.fetchImpl,signal:context.request.signal});
     await ensureAuthSchema(context.env.DB);await ensurePaymentReceiptSchema(context.env.DB);
     const file=await ownedFile(context.env.DB,auth.user.id,String(context.params.id||''));
     if(!file)throw fail(404,'未找到原始缴款单附件');

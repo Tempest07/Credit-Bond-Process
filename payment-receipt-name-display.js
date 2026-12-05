@@ -1,7 +1,7 @@
 import { extractPaymentReceiptBondShortName, normalizePaymentReceiptBondShortName } from "./payment-receipt-names.js?v=20261028v540";
 import { paymentReceiptCodeIdentity as codeIdentity, samePaymentReceiptCode as sameCode,
   paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261028v540';
-import { parseReceiptIdentityReview } from './payment-receipt-identity-review.js?v=20261028v540r3';
+import { normalizeManualReceiptName, parseReceiptIdentityReview } from './payment-receipt-identity-review.js?v=20261028v540r3';
 
 const SHORT_NAME_LABEL = /(?:债\s*券|证\s*券)\s*(?:简\s*称|短\s*名)\s*[:：]?\s*/g;
 const compact = value => String(value || "").normalize("NFKC").replace(/[\s\u200b-\u200d\ufeff]/g, "").toUpperCase();
@@ -155,17 +155,18 @@ export function createPaymentReceiptNameResolver(projects = []) {
   return function resolve(receipt = {}) {
     const original = resolveOriginal(receipt);
     const review = receipt.identityReview;
+    const manualName = normalizeManualReceiptName(review?.name);
     const name = normalizePaymentReceiptBondShortName(review?.name);
     const code = codeIdentity(review?.code);
     const readings = review?.readings || {};
     const originalCode = codeIdentity(receipt.securityCode);
-    const correctedWarning = () => original.warning.includes('多个债券')
+    const correctedWarning = (resolvedName = name) => original.warning.includes('多个债券')
       ? '本页简称已复核，但原分组包含多个债券，请核对拆页与对应项目'
-      : resolveOriginal({ ...receipt, bondShortName: name, recognizedText: '' }).warning;
-    if(review?.source==='manual'&&review.status==='verified'&&name&&review.acceptedAt&&review.reviewId
+      : resolveOriginal({ ...receipt, bondShortName: resolvedName, recognizedText: '' }).warning;
+    if(review?.source==='manual'&&review.status==='verified'&&manualName&&review.acceptedAt&&review.reviewId
       &&review.pageNumber===receipt.sourcePages?.[0]&&(String(review.code||'').trim()===String(receipt.securityCode||'').trim()
         ||originalCode&&!originalCode.invalid&&code&&!code.invalid&&sameCode(originalCode,code))){
-      return{...original,title:name,source:'manual-review',warning:correctedWarning()};
+      return{...original,title:manualName,source:'manual-review',warning:correctedWarning(manualName)};
     }
     const parsed = parseReceiptIdentityReview(readings, receipt.securityCode);
     if (review?.status !== "verified" || !name || parsed.status !== 'verified' || parsed.name !== name

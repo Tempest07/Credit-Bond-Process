@@ -212,3 +212,15 @@ test("receipt download enforces ownership before any object storage access", asy
   assert.equal((await receiptFile(h.context("/api/payment-receipts/matched/file?download=1", { urlOrigin: "https://example.com" }))).status, 401);
   assert.deepEqual(h.reads, []);
 });
+
+test("deleting derived receipts cleans up unreferenced R2 objects under receipts/ and reconciles error parent batches", async t => {
+  const h = await fixture(t);
+  h.DB.sql.prepare("UPDATE payment_receipts SET object_key='receipts/2026/derived-matched.pdf' WHERE id='matched'").run();
+  h.DB.sql.prepare("UPDATE payment_receipt_files SET processing_status='error',error_message='ocr err' WHERE id='batch-file'").run();
+  h.DB.sql.prepare("UPDATE payment_receipt_batches SET processing_status='error',error_message='batch err' WHERE id='batch'").run();
+  assert.equal((await h.remove(["matched", "duplicate", "unmatched", "error"])).status, 200);
+  assert.deepEqual(h.writes, ["receipts/2026/derived-matched.pdf"]);
+  const batch = h.rows("payment_receipt_batches").find(row => row.id === "batch");
+  assert.equal(batch.processing_status, "processed");
+  assert.equal(batch.error_message, "");
+});

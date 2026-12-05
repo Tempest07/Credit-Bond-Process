@@ -14,6 +14,9 @@ export async function onRequestPost(context) {
     const id=await fingerprint(`${auth.user.id}|${PROJECT_INTAKE_REVISION}|${text}`);
     const cached=await db.prepare('SELECT result_json FROM ai_task_cache WHERE id=?1 AND user_id=?2 AND purpose=?3').bind(id,auth.user.id,'project-intake').first();
     if(cached){let value;try{value=JSON.parse(cached.result_json);}catch{}if(value?.projects)return json({ok:true,...value,cached:true});}
+    if(String(context.env.ISSUANCE_AI_PROVIDER||'').trim().toLowerCase()==='legacy'){
+      return json({error:'项目材料智能识别已停用。',code:'ISSUANCE_PROVIDER_DISABLED'},503);
+    }
     const result=await runDeepseekText(context.env,{purpose:'project-intake',messages:projectIntakeMessages(text),maxTokens:8192},{fetchImpl:context.fetchImpl,signal:context.request.signal});
     const draft={...validateProjectIntake(text,result.output),model:result.model,provider:result.provider};
     await db.prepare('INSERT OR REPLACE INTO ai_task_cache (id,user_id,purpose,result_json,created_at) VALUES (?1,?2,?3,?4,?5)').bind(id,auth.user.id,'project-intake',JSON.stringify(draft),new Date().toISOString()).run();

@@ -11,7 +11,7 @@ export async function deletePaymentReceiptSelection(db, ownerUserId, receiptIds,
   const ids = [...new Set(receiptIds.map(id => id.trim()))];
   const selection = JSON.stringify(ids);
   const rows = await db.prepare(`
-    SELECT r.id, r.file_id FROM payment_receipts r
+    SELECT r.id, r.file_id, r.batch_id, r.object_key FROM payment_receipts r
     JOIN payment_receipt_files f ON f.id = r.file_id AND f.batch_id = r.batch_id
     JOIN payment_receipt_batches b ON b.id = r.batch_id AND b.owner_user_id = r.owner_user_id
     WHERE r.owner_user_id = ?1 AND r.id IN (SELECT value FROM json_each(?2))
@@ -64,7 +64,36 @@ export async function deletePaymentReceiptSelection(db, ownerUserId, receiptIds,
           json_each(e.detail_json,'$.receipts') WHERE e.id=?2 AND e.owner_user_id=?3)
           AND (processing_status='error' OR NOT EXISTS (SELECT 1 FROM payment_receipts r WHERE r.file_id=payment_receipt_files.id))
       `).bind(now, eventId, ownerUserId),
+      db.prepare(`UPDATE payment_receipt_batches SET
+        processing_status = CASE
+          WHEN EXISTS (SELECT 1 FROM payment_receipt_files f WHERE f.batch_id=payment_receipt_batches.id AND f.processing_status IN ('received','queued','processing','regrouping','reprocess_requested')) THEN 'processing'
+          WHEN EXISTS (SELECT 1 FROM payment_receipt_files f WHERE f.batch_id=payment_receipt_batches.id AND f.processing_status IN ('error','review')) THEN 'review'
+          ELSE 'processed' END,
+        error_message = CASE
+          WHEN EXISTS (SELECT 1 FROM payment_receipt_files f WHERE f.batch_id=payment_receipt_batches.id AND f.processing_status IN ('error','review')) THEN error_message
+          ELSE '' END,
+        updated_at = ?1
+        WHERE owner_user_id = ?3
+          AND processing_status IN ('error', 'review')
+          AND id IN (SELECT DISTINCT json_extract(value,'$.batchId') FROM payment_receipt_events e,
+            json_each(e.detail_json,'$.receipts') WHERE e.id=?2 AND e.owner_user_id=?3)
+      `).bind(now, eventId, ownerUserId),
     ]);
+    const derivedKeys = [...new Set((rows.results || [])
+      .map(row => String(row.object_key || ""))
+      .filter(key => key.startsWith("receipts/")))];
+    if (derivedKeys.length && options.bucket && typeof options.bucket.delete === "function") {
+      const stillReferenced = await db.prepare(`
+        SELECT object_key FROM payment_receipts WHERE object_key IN (SELECT value FROM json_each(?1))
+        UNION
+        SELECT object_key FROM payment_receipt_files WHERE object_key IN (SELECT value FROM json_each(?1))
+      `).bind(JSON.stringify(derivedKeys)).all();
+      const retained = new Set((stillReferenced.results || []).map(row => String(row.object_key || "")));
+      const removable = derivedKeys.filter(key => !retained.has(key));
+      if (removable.length) {
+        await Promise.allSettled(removable.map(key => options.bucket.delete(key)));
+      }
+    }
     return {
       receiptIds: ids,
       deletedCount: Number(result[2]?.meta?.changes ?? result[2]?.changes ?? ids.length),

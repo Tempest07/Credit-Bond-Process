@@ -70,7 +70,9 @@ export async function onRequestDelete(context) {
     const action = new URL(context.request.url).searchParams.get("action") || "unlink";
     if (action === "delete") {
       if (!isSameOriginMutation(context.request)) return json({ error: "请求来源不受信任" }, 403);
-      const deleted = await deletePaymentReceiptSelection(context.env.DB, auth.user.id, [receiptId]);
+      const deleted = await deletePaymentReceiptSelection(context.env.DB, auth.user.id, [receiptId], {
+        bucket: context.env.PAYMENT_RECEIPTS,
+      });
       return json({ ok: true, deleted: true, receiptId, ...deleted });
     }
     if (action === "delete-duplicate") {

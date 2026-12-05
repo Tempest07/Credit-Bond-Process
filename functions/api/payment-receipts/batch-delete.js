@@ -12,7 +12,9 @@ export async function onRequestPost(context) {
     const body = await context.request.json().catch(() => null);
     await ensureAuthSchema(context.env.DB);
     await ensurePaymentReceiptSchema(context.env.DB);
-    const result = await deletePaymentReceiptSelection(context.env.DB, auth.user.id, body?.receiptIds);
+    const result = await deletePaymentReceiptSelection(context.env.DB, auth.user.id, body?.receiptIds, {
+      bucket: context.env.PAYMENT_RECEIPTS,
+    });
     return json({ ok: true, deleted: true, ...result });
   } catch (error) {
     return json({ error: error.message || "删除缴款单失败" }, error.status || 500);

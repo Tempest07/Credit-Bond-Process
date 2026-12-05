@@ -57,7 +57,7 @@ export async function prepareDeepseekOcr(directory, original, { env = process.en
   if (!Array.isArray(payload?.data) || !payload.data.some(item => item?.id === model)) throw new Error('The OCR DeepSeek model is not available for this key. Existing configuration was retained.');
   // This controlled helper prepares the user's explicitly authorized OCR-only
   // migration. A separate OCR credential never grants access to issuance use.
-  const processingApproved = ![env.AI_PROCESSING_APPROVED, valueOf(original, 'AI_PROCESSING_APPROVED')]
+  const processingApproved = ![env.AI_PROCESSING_APPROVED, valueOf(privateConfig, 'AI_PROCESSING_APPROVED'), valueOf(original, 'AI_PROCESSING_APPROVED')]
     .some(value => String(value ?? '').trim().toLowerCase() === 'false');
   await persist(directory, original, { [names[0]]: 'deepseek', [names[1]]: key, [names[2]]: model, AI_PROCESSING_APPROVED: String(processingApproved) });
   return { configured: true, provider: 'deepseek', model, healthy: true, processingApproved };

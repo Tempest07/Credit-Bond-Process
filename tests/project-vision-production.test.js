@@ -90,6 +90,9 @@ test('project screenshot explicit OCR mode never falls back to the legacy gatewa
     fetchImpl: async (url) => { calls++; assert.equal(String(url),'https://api.deepseek.com/chat/completions'); return new Response('private provider diagnostic',{status:429}); } });
   assert.equal(busy.status,429); assert.equal(calls,1);
   const result = await busy.json(); assert.equal(result.code,'DEEPSEEK_OCR_RATE_LIMIT'); assert.ok(!result.error.includes('private'));
+  const denied = await onRequestPost({ request: request(), env: { ...env, OCR_AI_PROVIDER: 'deepseek', DEEPSEEK_OCR_API_KEY: 'test-only-ocr-secret-for-projects', AI_PROCESSING_APPROVED: 'false' },
+    fetchImpl: async () => { calls++; throw Error('must not call when explicitly disabled'); } });
+  assert.equal(denied.status, 503); assert.equal(calls, 1);
 });
 
 test("authenticated gateway shares one inference slot; issuance protocol remains compatible", async (t) => {

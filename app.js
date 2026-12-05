@@ -2917,6 +2917,41 @@ function handleProjectScreenshotDragLeave(event) {
   if (!projectScreenshotDragDepth) setProjectScreenshotDragging(false);
 }
 
+async function prepareProjectScreenshotUpload(file) {
+  const mimeType = file.type || (/\.png$/i.test(file.name) ? "image/png" : /\.webp$/i.test(file.name) ? "image/webp" : "image/jpeg");
+  if (typeof createImageBitmap !== "function" || typeof document === "undefined") {
+    return { body: file, mimeType };
+  }
+  let bitmap = null;
+  try {
+    bitmap = await createImageBitmap(file);
+    const { width, height } = bitmap;
+    const maxEdge = 8192;
+    const maxPixels = 18000000;
+    if (width <= maxEdge && height <= maxEdge && width * height <= maxPixels) {
+      return { body: file, mimeType };
+    }
+    const edgeScale = maxEdge / Math.max(width, height);
+    const areaScale = Math.sqrt(maxPixels / (width * height));
+    const scale = Math.min(1, edgeScale, areaScale);
+    const targetWidth = Math.max(1, Math.floor(width * scale));
+    const targetHeight = Math.max(1, Math.floor(height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return { body: file, mimeType };
+    ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
+    const outputMime = mimeType === "image/webp" ? "image/webp" : "image/jpeg";
+    const resizedBlob = await new Promise((resolve) => canvas.toBlob(resolve, outputMime, 0.92));
+    return resizedBlob ? { body: resizedBlob, mimeType: outputMime } : { body: file, mimeType };
+  } catch {
+    return { body: file, mimeType };
+  } finally {
+    bitmap?.close?.();
+  }
+}
+
 async function processProjectScreenshotFile(file, input = null) {
   if (!file) return;
   if (projectScreenshotBusy) {
@@ -2936,9 +2971,10 @@ async function processProjectScreenshotFile(file, input = null) {
   renderProjectScreenshotResults(projectScreenshotRows);
   setProjectScreenshotBusy(true, "视觉模型正在读取图片...");
   try {
+    const prepared = await prepareProjectScreenshotUpload(file);
     const response = await fetch("./api/project-screenshot/recognize", {
-      method: "POST", body: file,
-      headers: { ...authHeaders(), "Content-Type": file.type || (/\.png$/i.test(file.name) ? "image/png" : /\.webp$/i.test(file.name) ? "image/webp" : "image/jpeg") },
+      method: "POST", body: prepared.body,
+      headers: { ...authHeaders(), "Content-Type": prepared.mimeType },
       credentials: "same-origin", signal: AbortSignal.timeout(100000),
     });
     const recognition = await response.json();

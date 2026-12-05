@@ -44,6 +44,9 @@ export async function onRequestPost(context) {
     if (String(context.env.AI_PROCESSING_APPROVED || '').toLowerCase().trim() !== 'true') {
       throw failure(503, '缴款单远端识别尚未启用。');
     }
+    if (String(context.env.OCR_AI_PROVIDER || '').toLowerCase().trim() === 'legacy') {
+      throw failure(503, '缴款单智能推荐已停用。');
+    }
     if (cached) {
       await context.env.DB.prepare('DELETE FROM payment_receipt_events WHERE id = ? AND owner_user_id = ? AND receipt_id = ? AND event_type = ? AND detail_json = ?')
         .bind(eventId, owner, receiptId, EVENT_TYPE, cached.raw).run();

@@ -16,15 +16,16 @@ export async function onRequestPost(context) {
     validateVisionImage(bytes, mimeType);
   } catch (error) { return json({ error: error.message }, error.status || 400); }
   try {
+    if (String(context.env.AI_PROCESSING_APPROVED ?? "").trim().toLowerCase() === "false") {
+      return json({ error: "远端图像识别已被明确禁用。", code: "AI_PROCESSING_DISABLED" }, 503);
+    }
     const ocr = selectDeepSeekOcr(context.env, { fetchImpl: context.fetchImpl, signal: context.request.signal });
     if (ocr) {
       const started = Date.now();
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       const result = await ocr.run(ocr.model, { max_tokens: 4096, messages: [
         { role: 'system', content: PROJECT_VISION_PROMPT },
         { role: 'user', content: [{ type: 'text', text: '请逐行转录这张项目表，返回 JSON。' },
-          { type: 'image_url', image_url: { url: `data:${mimeType};base64,${btoa(binary)}` } }] },
+          { type: 'image_url', image_url: { bytes, mimeType } }] },
       ] });
       const output = validateVisionOutput(JSON.parse(result.response));
       return json({ ...output, model: ocr.model, provider: ocr.provider,

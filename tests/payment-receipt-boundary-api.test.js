@@ -64,7 +64,7 @@ test('ownership, source origin, input bounds and stale versions reject before AI
   h.DB.sql.prepare("UPDATE payment_receipt_batches SET owner_user_id='other'").run();assert.equal((await h.request()).status,404);assert.equal(h.calls.length,0);
 });
 test('OCR-specific missing keys and explicit processing denial fail closed without issuance-key fallback',async t=>{
-  for(const change of [{DEEPSEEK_OCR_API_KEY:''},{AI_PROCESSING_APPROVED:'false'}]){const h=await fixture(t,change);assert.equal((await h.request()).status,503);assert.equal(h.calls.length,0);assert.equal(h.r2.length,0);}
+  for(const change of [{DEEPSEEK_OCR_API_KEY:''},{AI_PROCESSING_APPROVED:'false'},{OCR_AI_PROVIDER:'legacy'}]){const h=await fixture(t,change);assert.equal((await h.request()).status,503);assert.equal(h.calls.length,0);assert.equal(h.r2.length,0);}
 });
 test('source hash, page count, file size and processing state are verified before recognition',async t=>{
   for(const sql of ["UPDATE payment_receipt_files SET sha256='changed'","UPDATE payment_receipt_files SET page_count=5","UPDATE payment_receipt_files SET byte_size=30000000","UPDATE payment_receipt_files SET processing_status='regrouping'"]){
