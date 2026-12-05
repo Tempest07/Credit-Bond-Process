@@ -1,14 +1,14 @@
 import {
   normalizeTradeRecord,
   parseTradeRecordLine,
-} from "./trade-record-converter.js";
-import { marketDataProvenance } from './market-data-source.js';
-import { parseProtocolTransferQuote } from "./protocol-transfer.js?v=20261028v540";
+} from "./trade-record-converter.js?v=20261205audit1";
+import { marketDataProvenance } from './market-data-source.js?v=20261205audit1';
+import { parseProtocolTransferQuote } from "./protocol-transfer.js?v=20261205audit1";
 import {
   resolveBondSettlementDate,
   settlementDateAfterEdit,
   settlementDateWarnings,
-} from "./bond-settlement-calendar.js";
+} from "./bond-settlement-calendar.js?v=20261205audit1";
 
 const ACCOUNT_ALIASES = new Map([
   ["SDR", "SDR"],

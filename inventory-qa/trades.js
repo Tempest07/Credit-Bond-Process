@@ -1,6 +1,6 @@
 "use strict";
 
-import {presentAnswer} from "./answer-presentation.js?v=5.5.3-ui2";
+import {presentAnswer} from "./answer-presentation.js?v=5.5.3.1-audit1";
 
 const joint = document.body.dataset.workspace === "joint";
 const uploadIds = new Set(["file","upload","upload-form","upload-list","upload-notice"]);
@@ -257,13 +257,29 @@ function groupChart(groups,metric) {
   }
   return chart;
 }
+async function saveAndroidExport(filename, blob) {
+  if (typeof window === "undefined" || typeof window.Tempest07Android?.saveExport !== "function" || typeof FileReader !== "function") return false;
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || "");
+      const base64 = raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : "";
+      resolve(Boolean(base64 && window.Tempest07Android.saveExport(filename, blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", base64)));
+    };
+    reader.onerror = () => resolve(false);
+    reader.readAsDataURL(blob);
+  });
+}
 async function downloadAnswer(id,trigger) {
   trigger.disabled = true;trigger.textContent = "正在生成 Excel…";
   try {
     const response = await request("export?" + new URLSearchParams({id}));
     if (!/spreadsheetml|octet-stream|application\/zip/i.test(response.headers.get("Content-Type") || "")) throw new Error("导出未返回 Excel 文件。");
-    const href = URL.createObjectURL(await response.blob());
-    const a = el("a");a.href = href;a.download = "交易问数_"+id.slice(0,8)+".xlsx";
+    const file = await response.blob();
+    const filename = "交易问数_"+id.slice(0,8)+".xlsx";
+    if (await saveAndroidExport(filename, file)) return;
+    const href = URL.createObjectURL(file);
+    const a = el("a");a.href = href;a.download = filename;
     document.body.append(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(href),60000);
   } catch (error) {notice("query-notice",error.message,true);}

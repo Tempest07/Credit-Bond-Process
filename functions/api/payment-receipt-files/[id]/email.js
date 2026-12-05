@@ -18,13 +18,12 @@ export async function onRequestGet(context) {
     const object = await context.env.PAYMENT_RECEIPTS.get(row.raw_object_key, { onlyIf: context.request.headers });
     if (!object) return json({ error: "原始邮件文件不存在" }, 404);
     const filename = `${row.received_date || "未识别日期"}-${safeName(decodePaymentReceiptSubject(row.subject) || "缴款单邮件")}.eml`;
-    const headers = new Headers({
-      "Content-Type": "message/rfc822",
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-    });
+    const headers = new Headers();
     object.writeHttpMetadata?.(headers);
+    headers.set("Content-Type", "message/rfc822");
+    headers.set("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("X-Content-Type-Options", "nosniff");
     if (object.httpEtag) headers.set("ETag", object.httpEtag);
     return object.body ? new Response(object.body, { headers }) : new Response(null, { status: 304, headers });
   } catch (error) {

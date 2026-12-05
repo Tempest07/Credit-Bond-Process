@@ -8,6 +8,7 @@ import mailerWorker, {
   buildReportFromDb,
   buildSecondaryLedgerMail,
   buildTodayMail,
+  handleRequest,
   selectSecondaryLedgerRows,
   selectTodayBidProjects,
 } from "../mailer-worker.js";
@@ -285,6 +286,38 @@ test("secondary ledger proxy authenticates the page session and forwards the mai
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("mailer worker enforces admin role, restricts CORS to trusted origins, and sets clickjacking headers on HTML", async () => {
+  const page = await handleRequest(new Request("https://mailer.example/"), {});
+  assert.equal(page.headers.get("X-Frame-Options"), "DENY");
+  assert.equal(page.headers.get("Content-Security-Policy"), "frame-ancestors 'none'");
+
+  const evilCors = await handleRequest(new Request("https://mailer.example/health", {
+    headers: { Origin: "https://evil.example" },
+  }), {});
+  assert.equal(evilCors.headers.get("Access-Control-Allow-Origin"), null);
+
+  const trustedCors = await handleRequest(new Request("https://mailer.example/health", {
+    headers: { Origin: "https://tempest07.com" },
+  }), {});
+  assert.equal(trustedCors.headers.get("Access-Control-Allow-Origin"), "https://tempest07.com");
+
+  const nonAdminDb = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (/u\.role\s*=\s*'admin'/i.test(sql)) return null;
+          return { id: "member-1", username: "member", nickname: "普通用户", role: "member" };
+        },
+      };
+    },
+  };
+  const rejected = await handleRequest(new Request("https://mailer.example/preview-today", {
+    headers: { Authorization: "Bearer member-token" },
+  }), { DB: nonAdminDb, APP_PASSWORD: "secret-password" });
+  assert.equal(rejected.status, 401);
 });
 
 function createSessionDb() {

@@ -1,6 +1,6 @@
-import {setupJointInventory,showJointSnapshots,renderInventoryLedger,renderInventoryIdentity,openInventoryDetail} from "./inventory.js?v=5.5.3-ui2";
-import {setupJointTrades,showJointLedgers,renderTradeLedger} from "./trades.js?v=5.5.3-ui2";
-import {presentAnswer} from "./answer-presentation.js?v=5.5.3-ui2";
+import {setupJointInventory,showJointSnapshots,renderInventoryLedger,renderInventoryIdentity,openInventoryDetail} from "./inventory.js?v=5.5.3.1-audit1";
+import {setupJointTrades,showJointLedgers,renderTradeLedger} from "./trades.js?v=5.5.3.1-audit1";
+import {presentAnswer} from "./answer-presentation.js?v=5.5.3.1-audit1";
 
 const $ = id => document.getElementById(id);
 const money = new Intl.NumberFormat("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -116,14 +116,30 @@ async function refresh() {
 async function refreshWithFeedback() {
   try { await refresh(); } catch(err) { notice("status-error",err.message,true); }
 }
+async function saveAndroidExport(filename,blob) {
+  if(typeof window==="undefined"||typeof window.Tempest07Android?.saveExport!=="function"||typeof FileReader!=="function")return false;
+  return new Promise(resolve=>{
+    const reader=new FileReader();
+    reader.onload=()=>{
+      const raw=String(reader.result||"");
+      const base64=raw.includes(",")?raw.slice(raw.indexOf(",")+1):"";
+      resolve(Boolean(base64&&window.Tempest07Android.saveExport(filename,blob.type||"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",base64)));
+    };
+    reader.onerror=()=>resolve(false);
+    reader.readAsDataURL(blob);
+  });
+}
 async function download(answerId,stepId,trigger) {
   const label=trigger.textContent;trigger.disabled=true;trigger.textContent="正在生成 Excel…";
   try {
     const params=new URLSearchParams({id:answerId});if(stepId)params.set("step",stepId);
     const r=await request("joint-export?"+params);
     if(!/spreadsheetml|octet-stream|application\/zip/i.test(r.headers.get("content-type")||""))throw Error("未收到有效的 Excel 文件，请重试。");
-    const link=el("a");link.href=URL.createObjectURL(await r.blob());
-    link.download="台账问数_"+answerId.slice(0,8)+(stepId?"_"+stepId:"")+".xlsx";
+    const blob=await r.blob();
+    const filename="台账问数_"+answerId.slice(0,8)+(stepId?"_"+stepId:"")+".xlsx";
+    if(await saveAndroidExport(filename,blob))return;
+    const link=el("a");link.href=URL.createObjectURL(blob);
+    link.download=filename;
     document.body.append(link);link.click();link.remove();
     setTimeout(()=>URL.revokeObjectURL(link.href),60000);
   }catch(err){notice("query-notice",err.message,true);}
@@ -268,7 +284,7 @@ function portfolioView(data,card,stepDownload){
   actions.append(exportButton);card.append(actions);
 }
 function canDownload(steps){
-  return steps.some(s=>s.data && (s.data.result||s.data.resultId||s.data.overview?.some(p=>p.result?.resultId)||s.source==="portfolio"&&s.data.headline));
+  return steps.some(s=>s.data && (s.data.result||s.data.resultId||s.data.flowPlans?.length>0||s.data.overview?.some(p=>p.result?.resultId)||s.source==="portfolio"&&s.data.headline));
 }
 function showHoldingRows(panel,data){
   const preview=el("section",null,"answer-views holding-preview"), body=el("div",null,"av-body");

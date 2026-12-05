@@ -1,6 +1,6 @@
 "use strict";
 
-import {presentAnswer} from "./answer-presentation.js?v=5.5.3-ui2";
+import {presentAnswer} from "./answer-presentation.js?v=5.5.3.1-audit1";
 
 const $ = (id) => document.getElementById(id);
 const api = "../api/inventory/";
@@ -784,6 +784,19 @@ async function query(path, payload, label, parentTrace) {
     if (state.askController===controller) {state.askController=null;renderControls();}
   }
 }
+async function saveAndroidExport(filename, blob) {
+  if (typeof window === "undefined" || typeof window.Tempest07Android?.saveExport !== "function" || typeof FileReader !== "function") return false;
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || "");
+      const base64 = raw.includes(",") ? raw.slice(raw.indexOf(",") + 1) : "";
+      resolve(Boolean(base64 && window.Tempest07Android.saveExport(filename, blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", base64)));
+    };
+    reader.onerror = () => resolve(false);
+    reader.readAsDataURL(blob);
+  });
+}
 async function exportResult(data, trigger) {
   trigger.disabled = true;
   const previous = trigger.textContent;
@@ -793,8 +806,10 @@ async function exportResult(data, trigger) {
     const type = response.headers.get("Content-Type") || "";
     if (!/spreadsheetml|octet-stream|application\/zip/i.test(type)) throw new Error("导出未返回 Excel 文件。");
     const file = await response.blob();
+    const filename = "库存问数_" + data.snapshot.date + "_" + data.resultId.slice(0, 8) + ".xlsx";
+    if (await saveAndroidExport(filename, file)) return;
     const url = URL.createObjectURL(file);
-    const a = node("a"); a.href = url; a.download = "库存问数_" + data.snapshot.date + "_" + data.resultId.slice(0, 8) + ".xlsx";
+    const a = node("a"); a.href = url; a.download = filename;
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (error) { notice("query-notice", error.message, true); }
   finally { trigger.disabled = false; trigger.textContent = previous; }

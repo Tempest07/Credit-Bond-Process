@@ -1,10 +1,14 @@
 package com.tempest07.bondcentre;
 
+import android.Manifest;
 import android.app.AlarmManager;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -15,10 +19,12 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 import java.net.URLEncoder;
 
 final class ReminderSync {
     private static final String PREFS = "tempest07-bond-centre";
+    private static final TimeZone SHANGHAI_TZ = TimeZone.getTimeZone("Asia/Shanghai");
 
     private ReminderSync() {
     }
@@ -30,21 +36,79 @@ final class ReminderSync {
             if (reminders == null) return;
 
             SharedPreferences preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            Set<String> previousIds = new HashSet<>(preferences.getStringSet("activeReminderIds", new HashSet<>()));
             Set<String> activeIds = new HashSet<>();
+            boolean canNotify = canPostNotifications(context);
             for (int index = 0; index < reminders.length(); index += 1) {
                 JSONObject item = reminders.optJSONObject(index);
                 if (item == null) continue;
                 Reminder reminder = Reminder.fromJson(item);
                 if (reminder.id.isEmpty()) continue;
                 activeIds.add(reminder.id);
-                if (reminder.shouldNotifyNow() && markNotified(preferences, reminder)) {
+                if (canNotify && reminder.shouldNotifyNow() && markNotified(preferences, reminder)) {
                     ReminderReceiver.showNotification(context, reminder.notificationTitle(), reminder.notificationText(), reminder.openUrl, reminder.id);
                 }
                 scheduleReminder(context, reminder);
             }
-            preferences.edit().putStringSet("activeReminderIds", activeIds).apply();
+            SharedPreferences.Editor editor = preferences.edit();
+            for (String oldId : previousIds) {
+                if (!activeIds.contains(oldId)) {
+                    cancelReminderAlarm(context, oldId);
+                    editor.remove("notified:" + oldId);
+                }
+            }
+            for (String key : preferences.getAll().keySet()) {
+                if (key.startsWith("notified:")) {
+                    String id = key.substring("notified:".length());
+                    if (!activeIds.contains(id)) editor.remove(key);
+                }
+            }
+            editor.putStringSet("activeReminderIds", activeIds).apply();
         } catch (Exception ignored) {
             // Bad bridge or network payloads should never crash the app shell.
+        }
+    }
+
+    static void clearAllReminders(Context context) {
+        try {
+            SharedPreferences preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            Set<String> previousIds = new HashSet<>(preferences.getStringSet("activeReminderIds", new HashSet<>()));
+            for (String id : previousIds) {
+                cancelReminderAlarm(context, id);
+            }
+            SharedPreferences.Editor editor = preferences.edit();
+            editor.remove("activeReminderIds");
+            for (String key : preferences.getAll().keySet()) {
+                if (key.startsWith("notified:")) editor.remove(key);
+            }
+            editor.apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static boolean canPostNotifications(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        return manager == null || manager.areNotificationsEnabled();
+    }
+
+    private static void cancelReminderAlarm(Context context, String reminderId) {
+        if (reminderId == null || reminderId.isEmpty()) return;
+        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager == null) return;
+        Intent intent = new Intent(context, ReminderReceiver.class);
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(
+            context,
+            ReminderReceiver.stableRequestCode("alarm:" + reminderId),
+            intent,
+            PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+        );
+        if (pendingIntent != null) {
+            alarmManager.cancel(pendingIntent);
+            pendingIntent.cancel();
         }
     }
 
@@ -154,7 +218,9 @@ final class ReminderSync {
             String pattern = normalized.length() <= 10 ? "yyyy-MM-dd" : "yyyy-MM-dd'T'HH:mm";
             if (normalized.length() > 16) normalized = normalized.substring(0, 16);
             try {
-                Date date = new SimpleDateFormat(pattern, Locale.CHINA).parse(normalized);
+                SimpleDateFormat parser = new SimpleDateFormat(pattern, Locale.CHINA);
+                parser.setTimeZone(SHANGHAI_TZ);
+                Date date = parser.parse(normalized);
                 return date == null ? -1 : date.getTime();
             } catch (ParseException error) {
                 return -1;
@@ -163,6 +229,7 @@ final class ReminderSync {
 
         private static long todayAt(int hour, int minute) {
             SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA);
+            dateFormat.setTimeZone(SHANGHAI_TZ);
             String today = dateFormat.format(new Date());
             return parseDueAt(today + "T" + twoDigits(hour) + ":" + twoDigits(minute));
         }

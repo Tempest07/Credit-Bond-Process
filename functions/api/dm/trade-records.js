@@ -10,6 +10,7 @@ import {
   validateDmConfig,
 } from "./lookup.js";
 import { requireUser } from "../_auth.js";
+import { isProtectedMutationAllowed } from "../_same-origin.js";
 import { withDataSources } from '../qb/fallback.js';
 import { fieldProvider } from '../qb/provenance.js';
 import { qbRateLimitResponse } from '../qb/errors.js';
@@ -43,6 +44,7 @@ const MARKET_DATA_FIELDS = [
 export async function onRequestPost(context) {
   const auth = await requireUser(context);
   if (auth.response) return auth.response;
+  if (!isProtectedMutationAllowed(context.request, { requireJson: true })) return json({ ok: false, error: "请求来源不受信任。" }, 403);
   const missingConfig = validateDmConfig(context.env, context.request);
   if (missingConfig) return missingConfig;
 

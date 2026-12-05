@@ -77,7 +77,10 @@ public class ReminderSyncWorker extends Worker {
 
     private static boolean fetchAndSync(Context context) {
         String cookie = CookieManager.getInstance().getCookie("https://tempest07.com");
-        if (cookie == null || cookie.trim().isEmpty()) return true;
+        if (cookie == null || cookie.trim().isEmpty()) {
+            ReminderSync.clearAllReminders(context);
+            return true;
+        }
 
         HttpURLConnection connection = null;
         try {
@@ -91,6 +94,7 @@ public class ReminderSyncWorker extends Worker {
             connection.setRequestProperty("User-Agent", "Tempest07Android/" + BuildConfig.VERSION_NAME);
             int status = connection.getResponseCode();
             if (ReminderHttpPolicy.isLoggedOut(status)) {
+                ReminderSync.clearAllReminders(context);
                 return true;
             }
             if (!ReminderHttpPolicy.acceptsPayload(status, connection.getContentType())) {

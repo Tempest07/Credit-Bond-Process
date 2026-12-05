@@ -1,4 +1,5 @@
 import { apiHeaders, ensureAuthSchema, isLocalRequest, json, requireUser } from "../_auth.js";
+import { isProtectedMutationAllowed } from "../_same-origin.js";
 import {
   ensureStateVersionSchema,
   readStateSnapshot,
@@ -36,6 +37,7 @@ export async function onRequestGet(context) {
 export async function onRequestPost(context) {
   const auth = await requireUser(context);
   if (auth.response) return auth.response;
+  if (!isProtectedMutationAllowed(context.request, { requireJson: true })) return json({ error: "请求来源不受信任" }, 403);
   if (!context.env.DB) return json({ error: "Cloudflare D1 binding DB 尚未配置" }, 503);
 
   let body;

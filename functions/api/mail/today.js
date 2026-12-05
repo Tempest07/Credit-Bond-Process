@@ -35,13 +35,27 @@ async function proxyMailer(context, action) {
     const upstream = await fetch(target.toString(), {
       method: isSend ? "POST" : "GET",
       headers: { Authorization: `Bearer ${password}` },
+      redirect: "manual",
+      signal: AbortSignal.timeout(15000),
     });
+    if (upstream.redirected || (upstream.status >= 300 && upstream.status < 400)) {
+      await upstream.body?.cancel?.().catch(() => {});
+      return json({ ok: false, error: "Mailer Worker 返回异常跳转。" }, 502);
+    }
     const text = await upstream.text();
+    const rawType = String(upstream.headers.get("Content-Type") || "").toLowerCase();
+    const isHtml = rawType.startsWith("text/html");
+    const safeType = rawType.startsWith("application/json")
+      ? "application/json; charset=utf-8"
+      : isHtml
+        ? "text/html; charset=utf-8"
+        : "text/plain; charset=utf-8";
     return new Response(text, {
       status: upstream.status,
       headers: {
         ...apiHeaders(),
-        "Content-Type": upstream.headers.get("Content-Type") || "application/json; charset=utf-8",
+        "Content-Type": safeType,
+        ...(isHtml ? { "Content-Security-Policy": "sandbox" } : {}),
       },
     });
   } catch (error) {

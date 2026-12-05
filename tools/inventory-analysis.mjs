@@ -12,6 +12,12 @@ export const analysisFields = Object.freeze(Object.keys(analysisFieldLabels));
 export const analysisMetrics = Object.freeze(['principalCents','rowCount','securityCount','measure']);
 const dateFields = new Set(['maturity','expected','legal']);
 const identityFields = new Set(['issuer','attribution','guarantor','code']);
+const marketTypeAliases = new Map([
+  ['资产支持证券','资产支持证券'], ['ABS','资产支持证券'], ['资产证券化','资产支持证券'],
+  ['中期票据','中期票据'], ['中票','中期票据'], ['MTN','中期票据'],
+  ['短期融资券','短期融资券'], ['短融','短期融资券'], ['短期融资债券','短期融资券'], ['CP','短期融资券'],
+  ['超短期融资券','超短期融资券'], ['超短期融资债券','超短期融资券'], ['超短融','超短期融资券'], ['超短期融资','超短期融资券'], ['SCP','超短期融资券'],
+]);
 const numericOps = new Set(['eq','neq','gt','gte','lt','lte']);
 const textOps = new Set(['eq','neq','contains']);
 const knownKeys = new Set(['op','fields','field','operator','value','metric','descending','limit','measure']);
@@ -81,6 +87,7 @@ function filterStep({field,operator,value},accountRules) {
     }
   }
   if (field === 'account' && (operator !== 'contains' || accountRules===2)) term = accountLabel(term,accountRules);
+  if (field === 'marketType' && operator !== 'contains') term = marketTypeAliases.get(term.toUpperCase()) || term;
   return {op:'filter',field,operator,value:term};
 }
 
@@ -159,6 +166,10 @@ function matches(row,step,creditRules) {
     return step.operator==='neq' ? !member : member;
   }
   const value = fieldValue(row,step.field);
+  if (step.field==='scope' && step.value==='委外' && ['eq','neq'].includes(step.operator)) {
+    const isOutsourced = String(value || '').startsWith('委外');
+    return step.operator==='neq' ? !isOutsourced : isOutsourced;
+  }
   if (sourceField(step.field) && !textOps.has(step.operator)) {
     const numericTerm = decimal(step.value);
     if (numericTerm!==null) {

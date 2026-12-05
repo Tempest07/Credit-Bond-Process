@@ -1,6 +1,6 @@
 import { ensureAuthSchema, json, requireUser } from "../_auth.js";
 import { deletePaymentReceiptSelection } from "../_payment-receipt-deletion.js";
-import { isSameOriginMutation } from "../_same-origin.js";
+import { isProtectedMutationAllowed, isSameOriginMutation } from "../_same-origin.js";
 import {
   assignPaymentReceipt,
   deleteDuplicatePaymentReceipt,
@@ -13,6 +13,7 @@ import {
 export async function onRequestPatch(context) {
   const auth = await requireUser(context);
   if (auth.response) return auth.response;
+  if (!isProtectedMutationAllowed(context.request, { requireJson: true })) return json({ error: "请求来源不受信任" }, 403);
   if (!context.env.DB) return json({ error: "Cloudflare D1 binding DB 尚未配置" }, 503);
 
   try {
@@ -76,6 +77,7 @@ export async function onRequestDelete(context) {
       return json({ ok: true, deleted: true, receiptId, ...deleted });
     }
     if (action === "delete-duplicate") {
+      if (!isProtectedMutationAllowed(context.request)) return json({ error: "请求来源不受信任" }, 403);
       if (receipt.matchStatus !== "duplicate") return json({ error: "只有重复单据才能删除" }, 409);
       if (!context.env.PAYMENT_RECEIPTS) return json({ error: "Cloudflare R2 binding PAYMENT_RECEIPTS 尚未配置" }, 503);
       const deleted = await deleteDuplicatePaymentReceipt(context.env.DB, {
@@ -98,6 +100,7 @@ export async function onRequestDelete(context) {
       return json({ ok: true, deleted: true, storageCleanup, ...publicDeleted });
     }
     if (action !== "unlink") return json({ error: "不支持的缴款单删除操作" }, 400);
+    if (!isProtectedMutationAllowed(context.request)) return json({ error: "请求来源不受信任" }, 403);
     if (receipt.matchStatus !== "matched") return json({ error: "只有已对应项目的缴款单才能解除对应" }, 409);
     await unassignPaymentReceipt(context.env.DB, {
       ownerUserId: auth.user.id,

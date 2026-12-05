@@ -8,6 +8,7 @@ import { ensurePaymentReceiptSchema, insertPaymentReceiptBatch, insertPaymentRec
 import { onRequestPost as batchDelete } from "../functions/api/payment-receipts/batch-delete.js";
 import { onRequestDelete as singleDelete } from "../functions/api/payment-receipts/[id].js";
 import { onRequestGet as receiptFile } from "../functions/api/payment-receipts/[id]/file.js";
+import { onRequestGet as receiptSource } from "../functions/api/payment-receipts/[id]/source.js";
 
 const ORIGIN = "http://127.0.0.1:8788";
 const NOW = "2026-10-29T01:00:00.000Z";
@@ -223,4 +224,15 @@ test("deleting derived receipts cleans up unreferenced R2 objects under receipts
   const batch = h.rows("payment_receipt_batches").find(row => row.id === "batch");
   assert.equal(batch.processing_status, "processed");
   assert.equal(batch.error_message, "");
+});
+
+test("inline R2 PDF source download applies security headers after writeHttpMetadata with CSP sandbox", async t => {
+  const h = await fixture(t);
+  h.stored.set("batch.pdf", await makePdf(1));
+  const response = await receiptSource(h.context("/api/payment-receipts/matched/source"));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Content-Type"), "application/pdf");
+  assert.equal(response.headers.get("Content-Security-Policy"), "sandbox");
+  assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.match(response.headers.get("Content-Disposition"), /^inline; filename\*=UTF-8''batch\.pdf$/);
 });

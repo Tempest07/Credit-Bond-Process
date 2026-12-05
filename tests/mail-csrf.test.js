@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { onRequestGet, onRequestPost } from "../functions/api/mail/today.js";
 import { onRequestPost as sendLedger } from "../functions/api/mail/secondary-ledger.js";
+import { isProtectedMutationAllowed } from "../functions/api/_same-origin.js";
 
 const secret = "synthetic-mail-csrf-only";
 function context(method, path, headers = {}, authenticated = true) {
@@ -53,4 +54,22 @@ test("same-origin POST alone can send while conflicting action names are rejecte
   assert.equal(new URL(calls[0].url).searchParams.get("date"), "2026-10-25");
   assert.equal((await onRequestPost(context("POST", "today?action=preview", { Origin: "https://tempest07.com" }))).status, 400);
   assert.equal(calls.length, 4);
+});
+
+test("isProtectedMutationAllowed rejects cross-site origins, cookie-only requests without same-origin, and non-JSON simple content types", () => {
+  assert.equal(isProtectedMutationAllowed(new Request("https://tempest07.com/api/state", {
+    method: "PUT", headers: { Origin: "https://evil.example", "Content-Type": "application/json" },
+  }), { requireJson: true }), false);
+  assert.equal(isProtectedMutationAllowed(new Request("https://tempest07.com/api/state", {
+    method: "PUT", headers: { Cookie: "tempest07_session=abc", "Content-Type": "application/json" },
+  }), { requireJson: true }), false);
+  assert.equal(isProtectedMutationAllowed(new Request("https://tempest07.com/api/dm/realtime-quotes", {
+    method: "POST", headers: { Origin: "https://tempest07.com", Cookie: "tempest07_session=abc", "Content-Type": "text/plain" },
+  }), { requireJson: true }), false);
+  assert.equal(isProtectedMutationAllowed(new Request("https://tempest07.com/api/state", {
+    method: "PUT", headers: { Origin: "https://tempest07.com", Cookie: "tempest07_session=abc", "Content-Type": "application/json" },
+  }), { requireJson: true }), true);
+  assert.equal(isProtectedMutationAllowed(new Request("http://127.0.0.1:8788/api/state", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+  }), { requireJson: true }), true);
 });

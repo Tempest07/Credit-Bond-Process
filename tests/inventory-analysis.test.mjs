@@ -143,3 +143,15 @@ test('a breakdown keeps the chosen member order even when the largest individual
   assert.deepEqual(runAnalysis(rows,steps).groups.map(g=>g.labels[0]),['甲','甲','乙']);
   assert.equal(runAnalysis(rows,[...steps,{op:'sort',metric:'principalCents',descending:true}]).groups[0].labels[0],'乙');
 });
+
+test('normalizes marketType aliases and matches 委外 scope by prefix consistently with inventory-store', () => {
+  const sample = [
+    { sourceRow: 1, issuer: '甲', code: '1.IB', marketType: '中期票据', scope: '委外（公募）', cents: 100 },
+    { sourceRow: 2, issuer: '乙', code: '2.IB', marketType: '资产支持证券', scope: '委外（专户）', cents: 200 },
+    { sourceRow: 3, issuer: '丙', code: '3.IB', marketType: '中期票据', scope: '表内', cents: 300 },
+  ];
+  assert.deepEqual(runAnalysis(sample, [filter('marketType', 'eq', 'MTN'), group()]).rows.map(r => r.sourceRow), [1, 3]);
+  assert.deepEqual(runAnalysis(sample, [filter('marketType', 'eq', 'ABS'), group()]).rows.map(r => r.sourceRow), [2]);
+  assert.deepEqual(runAnalysis(sample, [filter('scope', 'eq', '委外'), group()]).rows.map(r => r.sourceRow), [1, 2]);
+  assert.deepEqual(runAnalysis(sample, [filter('scope', 'neq', '委外'), group()]).rows.map(r => r.sourceRow), [3]);
+});

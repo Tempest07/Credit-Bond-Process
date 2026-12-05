@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const VERSION = "20261028v540";
+const VERSION = "20261205audit1";
 
 test("exposes a readable product version consistent with package metadata", async () => {
   const [html, packageText, lockText] = await Promise.all([
@@ -38,17 +38,17 @@ test("versions all first-party browser modules together", async () => {
   const entryBuild = html.match(/<meta name="application-build" content="([^"]+)">/)?.[1];
   assert.ok(entryBuild, 'entry build identifies the deployed app module');
   assert.ok(html.includes(`./app.js?v=${entryBuild}`), 'entry script cache version follows the current build');
-  assert.match(html, /bond-list-editor\.css\?v=20261028v540/);
-  assert.match(app, /bond-list-editor\.js\?v=20261028v540/);
-  assert.match(html, /payment-receipt-reader\.css\?v=20261028v540/);
-  assert.match(app, /payment-receipt-preview\.js\?v=20261028v540/);
-  assert.match(app, /payment-receipt-reader\.js\?v=20261028v540/);
-  assert.match(html, /project-target-note\.css\?v=20261028v540/);
-  assert.match(app, /project-target-note\.js\?v=20261028v540/);
-  assert.match(app, /data-source-control\.js\?v=20261028v540/);
-  assert.match(app, /core\.js\?v=20261205v5531/);
+  assert.match(html, new RegExp(`bond-list-editor\\.css\\?v=${VERSION}`));
+  assert.match(app, new RegExp(`bond-list-editor\\.js\\?v=${VERSION}`));
+  assert.match(html, new RegExp(`payment-receipt-reader\\.css\\?v=${VERSION}`));
+  assert.match(app, new RegExp(`payment-receipt-preview\\.js\\?v=${VERSION}`));
+  assert.match(app, new RegExp(`payment-receipt-reader\\.js\\?v=${VERSION}`));
+  assert.match(html, new RegExp(`project-target-note\\.css\\?v=${VERSION}`));
+  assert.match(app, new RegExp(`project-target-note\\.js\\?v=${VERSION}`));
+  assert.match(app, new RegExp(`data-source-control\\.js\\?v=${VERSION}`));
+  assert.match(app, new RegExp(`core\\.js\\?v=${VERSION}`));
   assert.match(app, new RegExp(`lifecycle\\.js\\?v=${VERSION}`));
-  assert.match(app, /issuance-recognition\.js\?v=20261101abs/);
+  assert.match(app, new RegExp(`issuance-recognition\\.js\\?v=${VERSION}`));
   assert.match(app, new RegExp(`issuance-queue\\.js\\?v=${VERSION}`));
   assert.match(app, new RegExp(`history-parser\\.js\\?v=${VERSION}`));
   assert.match(app, new RegExp(`protocol-transfer\\.js\\?v=${VERSION}`));
@@ -65,8 +65,8 @@ test("versions all first-party browser modules together", async () => {
   assert.match(app, new RegExp(`project-screenshot-layout\\.js\\?v=${VERSION}`));
   assert.match(app, new RegExp(`project-screenshot-image\\.js\\?v=${VERSION}`));
   assert.match(app, new RegExp(`state-history\\.js\\?v=${VERSION}`));
-  assert.match(historyParser, /core\.js\?v=20261205v5531/);
-  assert.match(lifecycle, /core\.js\?v=20261205v5531/);
+  assert.match(historyParser, new RegExp(`core\\.js\\?v=${VERSION}`));
+  assert.match(lifecycle, new RegExp(`core\\.js\\?v=${VERSION}`));
   assert.match(reminders, new RegExp(`lifecycle\\.js\\?v=${VERSION}`));
   assert.match(reminders, new RegExp(`protocol-transfer\\.js\\?v=${VERSION}`));
   assert.match(bondListEditor, new RegExp(`bond-list-filter\\.js\\?v=${VERSION}`));
@@ -845,6 +845,7 @@ test("ships Android shell and debug APK workflow", async () => {
 
   assert.match(manifest, /android\.permission\.POST_NOTIFICATIONS/);
   assert.match(manifest, /android:usesCleartextTraffic="false"/);
+  assert.match(manifest, /android:configChanges="orientation\|screenSize\|screenLayout\|smallestScreenSize\|keyboardHidden\|uiMode"/);
   assert.match(rootBuildGradle, /com\.android\.application" version "8\.6\.1"/);
   assert.match(buildGradle, /namespace "com\.tempest07\.bondcentre"/);
   assert.match(buildGradle, /applicationId "com\.tempest07\.bondcentre"/);
@@ -859,6 +860,12 @@ test("ships Android shell and debug APK workflow", async () => {
   assert.match(mainActivity, /if \(!isAllowedExternalScheme\(scheme\)\) return true/);
   assert.match(mainActivity, /catch \(ActivityNotFoundException error\) \{\s*return true;/);
   assert.match(mainActivity, /Tempest07Android\/" \+ BuildConfig\.VERSION_NAME/);
+  assert.match(mainActivity, /setAllowFileAccess\(false\)/);
+  assert.match(mainActivity, /setAcceptThirdPartyCookies\(webView, false\)/);
+  assert.match(mainActivity, /public boolean saveExport\(/);
+  assert.match(reminderSync, /clearAllReminders\(/);
+  assert.match(reminderSync, /Asia\/Shanghai/);
+  assert.match(syncWorker, /ReminderSync\.clearAllReminders\(context\)/);
   assert.match(receiver, /CHANNEL_ID = "bond-centre-reminders"/);
   assert.match(reminderSync, /routeUrl\(item\)/);
   assert.match(reminderSync, /appendQueryParam\(builder, "kind"/);

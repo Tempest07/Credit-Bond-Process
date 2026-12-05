@@ -36,7 +36,7 @@ export async function handleRequest(request, env) {
   const url = new URL(request.url);
 
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders() });
+    return new Response(null, { status: 204, headers: corsHeaders(request) });
   }
 
   if (url.pathname === "/" && request.method === "GET") {
@@ -44,7 +44,7 @@ export async function handleRequest(request, env) {
   }
 
   if (url.pathname === "/health" && request.method === "GET") {
-    return jsonResponse({ status: "ok" });
+    return jsonResponse({ status: "ok" }, 200, request);
   }
 
   const auth = await authorize(request, env);
@@ -55,7 +55,7 @@ export async function handleRequest(request, env) {
       date: url.searchParams.get("date") || "",
       now: new Date(),
     });
-    return jsonResponse(report);
+    return jsonResponse(report, 200, request);
   }
 
   if (url.pathname === "/send-today" && request.method === "POST") {
@@ -64,7 +64,7 @@ export async function handleRequest(request, env) {
       date: url.searchParams.get("date") || "",
       now: new Date(),
     });
-    return jsonResponse(result, result.status === "sent" ? 200 : 202);
+    return jsonResponse(result, result.status === "sent" ? 200 : 202, request);
   }
 
   if (url.pathname === "/preview-secondary-ledger" && request.method === "GET") {
@@ -72,7 +72,7 @@ export async function handleRequest(request, env) {
       date: url.searchParams.get("date") || "",
       now: new Date(),
     });
-    return jsonResponse(report);
+    return jsonResponse(report, 200, request);
   }
 
   if (url.pathname === "/send-secondary-ledger" && request.method === "POST") {
@@ -81,10 +81,10 @@ export async function handleRequest(request, env) {
       date: url.searchParams.get("date") || "",
       now: new Date(),
     });
-    return jsonResponse(result, result.status === "sent" ? 200 : 202);
+    return jsonResponse(result, result.status === "sent" ? 200 : 202, request);
   }
 
-  return jsonResponse({ error: "Not Found" }, 404);
+  return jsonResponse({ error: "Not Found" }, 404, request);
 }
 
 export async function sendTodayReport(env, options = {}) {
@@ -463,25 +463,38 @@ async function authorize(request, env) {
   const password = String(env.ADMIN_PASSWORD || env.APP_PASSWORD || "").trim();
   const authorization = request.headers.get("Authorization") || "";
   const token = authorization.replace(/^Bearer\s+/i, "").trim();
-  if (!password && !token) return { response: jsonResponse({ error: "Secret APP_PASSWORD 灏氭湭閰嶇疆" }, 503) };
-  if (token && password && token === password) return { userId: "admin" };
-  if (!token) return { response: jsonResponse({ error: "Unauthorized" }, 401) };
-  if (!env.DB && password) return { response: jsonResponse({ error: "Unauthorized" }, 401) };
-  if (!env.DB) return { response: jsonResponse({ error: "D1 binding DB 灏氭湭閰嶇疆" }, 503) };
+  if (!password && !token) return { response: jsonResponse({ error: "Secret APP_PASSWORD 尚未配置" }, 503, request) };
+  if (token && password && await timingSafeEqualStrings(token, password)) return { userId: "admin" };
+  if (!token) return { response: jsonResponse({ error: "Unauthorized" }, 401, request) };
+  if (!env.DB && password) return { response: jsonResponse({ error: "Unauthorized" }, 401, request) };
+  if (!env.DB) return { response: jsonResponse({ error: "D1 binding DB 尚未配置" }, 503, request) };
 
   try {
     const row = await env.DB.prepare(`
       SELECT u.id, u.username, u.nickname, u.role
       FROM sessions s
       JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ?1 AND s.expires_at > ?2
+      WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.role = 'admin'
     `).bind(await sha256Hex(token), new Date().toISOString()).first();
-    if (row?.id) return { userId: row.id };
+    if (row?.id && row.role === "admin") return { userId: row.id };
   } catch {
-    if (!password) return { response: jsonResponse({ error: "Secret APP_PASSWORD 灏氭湭閰嶇疆" }, 503) };
+    if (!password) return { response: jsonResponse({ error: "Secret APP_PASSWORD 尚未配置" }, 503, request) };
   }
 
-  return { response: jsonResponse({ error: "Unauthorized" }, 401) };
+  return { response: jsonResponse({ error: "Unauthorized" }, 401, request) };
+}
+
+async function timingSafeEqualStrings(left, right) {
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(String(left || ""))),
+    crypto.subtle.digest("SHA-256", encoder.encode(String(right || ""))),
+  ]);
+  const bytesA = new Uint8Array(a);
+  const bytesB = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i++) diff |= bytesA[i] ^ bytesB[i];
+  return diff === 0 && String(left || "").length === String(right || "").length;
 }
 
 async function sha256Hex(value) {
@@ -582,11 +595,11 @@ function controlPage() {
 </html>`;
 }
 
-function jsonResponse(data, status = 200) {
+function jsonResponse(data, status = 200, request = null) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
-      ...corsHeaders(),
+      ...corsHeaders(request),
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
@@ -618,13 +631,20 @@ function htmlResponse(html) {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "frame-ancestors 'none'",
     },
   });
 }
 
-function corsHeaders() {
+function corsHeaders(request = null) {
+  const origin = String(request?.headers?.get?.("Origin") || "").trim();
+  const allowedOrigin = origin === "https://tempest07.com"
+    || /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(origin)
+    ? origin
+    : "";
   return {
-    "Access-Control-Allow-Origin": "*",
+    ...(allowedOrigin ? { "Access-Control-Allow-Origin": allowedOrigin, Vary: "Origin" } : {}),
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
   };

@@ -25,13 +25,15 @@ export async function onRequestGet(context) {
 }
 
 function objectHeaders(object, contentType, filename, disposition) {
-  const headers = new Headers({
-    "Content-Type": contentType,
-    "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(filename)}`,
-    "Cache-Control": "private, no-store",
-    "X-Content-Type-Options": "nosniff",
-  });
+  const headers = new Headers();
   object.writeHttpMetadata?.(headers);
+  headers.set("Content-Type", contentType);
+  headers.set("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  headers.set("Cache-Control", "private, no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
+  if (disposition === "inline" && contentType === "application/pdf") {
+    headers.set("Content-Security-Policy", "sandbox");
+  }
   if (object.httpEtag) headers.set("ETag", object.httpEtag);
   return headers;
 }

@@ -17,13 +17,13 @@ export async function onRequestGet(context) {
     if (!row?.object_key) return json({ error: "未找到原始 PDF" }, 404);
     const object = await context.env.PAYMENT_RECEIPTS.get(row.object_key, { onlyIf: context.request.headers });
     if (!object) return json({ error: "原始 PDF 文件不存在" }, 404);
-    const headers = new Headers({
-      "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(row.filename || "缴款单原附件.pdf")}`,
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-    });
+    const headers = new Headers();
     object.writeHttpMetadata?.(headers);
+    headers.set("Content-Type", "application/pdf");
+    headers.set("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(row.filename || "缴款单原附件.pdf")}`);
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Content-Security-Policy", "sandbox");
     if (object.httpEtag) headers.set("ETag", object.httpEtag);
     return object.body ? new Response(object.body, { headers }) : new Response(null, { status: 304, headers });
   } catch (error) {

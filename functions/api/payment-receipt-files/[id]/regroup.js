@@ -1,6 +1,7 @@
 import { PDFDocument } from "pdf-lib";
 
 import { apiHeaders, ensureAuthSchema, json, requireUser } from "../../_auth.js";
+import { isProtectedMutationAllowed } from "../../_same-origin.js";
 import {
   ensurePaymentReceiptSchema,
   readPaymentProjects,
@@ -19,6 +20,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 export async function onRequestPost(context) {
   const auth = await requireUser(context);
   if (auth.response) return auth.response;
+  if (!isProtectedMutationAllowed(context.request, { requireJson: true })) return json({ error: "请求来源不受信任" }, 403);
   if (!context.env.DB || !context.env.PAYMENT_RECEIPTS) return json({ error: "缴款单数据库或存储绑定尚未配置" }, 503);
 
   let claimedFile = null;

@@ -1,9 +1,9 @@
 import {
   TRADE_RECORD_COLUMNS,
   normalizeTradeRecord,
-} from "./trade-record-converter.js";
-import { marketDataProvenance } from './market-data-source.js';
-import { settlementDateAfterEdit, settlementDateWarnings, shiftBondBusinessDays } from './bond-settlement-calendar.js';
+} from "./trade-record-converter.js?v=20261205audit1";
+import { marketDataProvenance } from './market-data-source.js?v=20261205audit1';
+import { settlementDateAfterEdit, settlementDateWarnings, shiftBondBusinessDays } from './bond-settlement-calendar.js?v=20261205audit1';
 
 export function secondaryTradeRecordForOutput(trade = {}) {
   const record = normalizeTradeRecord(trade.tradeRecord || {});

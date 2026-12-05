@@ -109,7 +109,14 @@ async function invokeLocalGateway(request, config, fetchImpl, signal) {
     headers,
     body: JSON.stringify({ request }),
     signal,
+    redirect: "manual",
   });
+  if (response.redirected || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel?.().catch(() => {});
+    const error = new Error(`Local AI gateway returned redirect HTTP ${response.status}.`);
+    error.code = "LOCAL_HTTP";
+    throw error;
+  }
   if (!response.ok) {
     const error = new Error(`Local AI gateway returned HTTP ${response.status}.`);
     error.code = "LOCAL_HTTP";

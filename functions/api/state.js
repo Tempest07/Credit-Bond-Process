@@ -8,6 +8,7 @@ import {
   requireUser,
 } from "./_auth.js";
 import { ensureStateVersionSchema, migrateUserStateStorage, saveStateVersion } from "./_state-versioning.js";
+import { isProtectedMutationAllowed } from "./_same-origin.js";
 import { MAX_STATE_BODY_BYTES, MAX_STATE_BYTES, StateCapacityError, stateCapacityPayload, readStateBodyText } from "./_state-capacity.js";
 
 export async function onRequestGet(context) {
@@ -33,6 +34,7 @@ export async function onRequestGet(context) {
 export async function onRequestPut(context) {
   const auth = await requireUser(context);
   if (auth.response) return auth.response;
+  if (!isProtectedMutationAllowed(context.request, { requireJson: true })) return json({ error: "请求来源不受信任" }, 403);
   if (!context.env.DB) return json({ error: "Cloudflare D1 binding DB 尚未配置" }, 503);
   const declaredLength = Number(context.request.headers.get("Content-Length") || 0);
   if (declaredLength > MAX_STATE_BODY_BYTES) return stateTooLargeResponse();
