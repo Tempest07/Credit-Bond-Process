@@ -7,6 +7,7 @@ import { fieldProvider, rowProvenance } from '../qb/provenance.js';
 import { resolveDataSourceMode } from '../_data-source.js';
 import { qbRateLimitResponse } from '../qb/errors.js';
 import { normalizeMarketImpliedRating } from "../../../bond-ratings.js";
+import { findIssuerByIdentity } from "../../../core.js";
 
 const DM_BASE_URL = "https://gapi-ext.innodealing.com";
 const BASIC_INFO_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/info";
@@ -1839,6 +1840,8 @@ function matchProjectForRating(normalized, projects) {
 
   let best = null;
   for (const project of projects) {
+    if (String(normalized?.issuerName || "").trim()
+      && !findIssuerByIdentity(normalized.issuerName, [{ legalName: project.issuerName }])) continue;
     const ratingFields = projectRatingFields(project);
     if (!projectHasAnyRating(ratingFields)) continue;
     const codeScore = querySecurityId && projectSecurityIds(project).some((value) => securityIdMatches(value, querySecurityId)) ? 120 : 0;
@@ -1921,6 +1924,15 @@ function projectShortNames(project) {
 }
 
 function matchIssuerForRating(normalized, issuers) {
+  if (String(normalized?.issuerName || "").trim()) {
+    const issuer = findIssuerByIdentity(normalized.issuerName, issuers);
+    return issuer ? {
+      ...issuer,
+      matchedBy: normalized.issuerName,
+      matchedTarget: normalized.issuerName,
+      matchedRecordType: "issuer",
+    } : null;
+  }
   const targets = uniqueStrings([
     normalized?.issuerName,
     normalized?.fullName,

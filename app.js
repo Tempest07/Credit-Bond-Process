@@ -36,6 +36,8 @@ import {
   durationParts,
   durationToDays,
   findIssuer,
+  findIssuerByIdentity,
+  matchProjectIssuer,
   formatNumber,
   formatProjectValuationSummary,
   generateOpinion,
@@ -6004,9 +6006,7 @@ function applyDmLookupToCurrentProject(payload) {
   resetOpinionForDifferentProject(projectPatch);
   project = replaceProjectWithDmLookup(project, projectPatch);
   if (isAbsProject(project)) syncAbsProjectSelectionScope({ updateField: false });
-  const matched = findIssuerForProject(project)
-    || findIssuer(patch.issuerName || "", state.issuers)
-    || null;
+  const matched = findIssuerForProject(project);
   selectedIssuerId = matched?.id || "";
   project = applyIssuerCommonFields(project, matched);
   project.sourceText = buildDmProjectSourceText(project);
@@ -6823,8 +6823,7 @@ function escapeRegExpForPattern(value = "") {
 }
 
 function findIssuerForProject(projectValue) {
-  return findIssuer(projectValue?.issuerName || "", state.issuers)
-    || findIssuer(projectValue?.shortName || "", state.issuers);
+  return matchProjectIssuer(projectValue, state.issuers);
 }
 
 function loadBlankBriefTemplate() {
@@ -13401,6 +13400,10 @@ function findProjectRatingForDmNormalized(normalized, sourceState = state) {
   const issuerTargets = [normalized.issuerName, normalized.fullName].filter(Boolean);
   let best = null;
   for (const projectRecord of sourceState.projects || []) {
+    // A matching nickname/code must not reuse ratings from a record bound to a
+    // different issuer. Missing historical identity cannot establish a match.
+    if (String(normalized.issuerName || "").trim()
+      && !findIssuerByIdentity(normalized.issuerName, [{ legalName: projectRecord.issuerName }])) continue;
     const ratingFields = projectDmRatingFields(projectRecord);
     if (!ratingFields.subjectRating && !ratingFields.ratingAgency && !ratingFields.hiddenRating) continue;
     const codeScore = querySecurityId && projectDmSecurityIds(projectRecord).some((value) => normalizeDmSecurityId(value) === querySecurityId) ? 120 : 0;
@@ -13465,6 +13468,9 @@ function parseProjectDmRatingText(text = "") {
 }
 
 function findIssuerForDmNormalized(normalized, sourceState = state) {
+  if (String(normalized.issuerName || "").trim()) {
+    return findIssuerByIdentity(normalized.issuerName, sourceState.issuers || []);
+  }
   const targets = [normalized.issuerName, normalized.fullName, normalized.shortName].filter(Boolean);
   for (const target of targets) {
     const issuer = findIssuer(String(target), sourceState.issuers || []);

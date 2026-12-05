@@ -1517,7 +1517,7 @@ test("DM lookup fills missing ratings from the issuer database", async () => {
             data: JSON.stringify({
               issuers: [{
                 legalName: "上海浦东发展（集团）有限公司",
-                aliases: ["浦发集团"],
+                aliases: ["浦发集团", "上海浦东发展集团股份有限公司"],
                 subjectRating: "AAA",
                 ratingAgency: "中诚信国际",
                 hiddenRating: "AA+",
@@ -1548,6 +1548,71 @@ test("DM lookup fills missing ratings from the issuer database", async () => {
     });
     assert.equal(payload.diagnostic.rating.matchedIssuer, "上海浦东发展（集团）有限公司");
     assert.deepEqual(payload.diagnostic.rating.missing, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("DM lookup refuses cloud ratings from a different or unidentified issuer", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  const issuerName = "福州左海控股集团有限公司";
+  const unrelatedIssuer = {
+    legalName: "青岛西海岸新区海洋控股集团有限公司",
+    // Synthetic aliases exercise the unsafe substring and short-name paths.
+    aliases: ["海控股集", "左海"],
+    subjectRating: "AA",
+    ratingAgency: "联合资信",
+    hiddenRating: "AA-",
+  };
+  let cloudState;
+  globalThis.fetch = async (url) => {
+    const data = url.includes("/bond/basic-info/info") ? [{
+      security_id: "123456.SH",
+      sec_short_name: "26左海02",
+      sec_full_name: `${issuerName}2026年公司债券(第二期)`,
+      issuer_name: issuerName,
+    }] : [];
+    const encrypted = __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret);
+    return new Response(JSON.stringify({ data: encrypted }), { status: 200 });
+  };
+  const DB = {
+    prepare(sql) {
+      if (/FROM user_app_state\b/i.test(sql)) throw new Error("D1_ERROR: no such table: user_app_state: SQLITE_ERROR");
+      assert.match(sql, /SELECT data, updated_at FROM app_state/);
+      return {
+        bind() { return this; },
+        async first() { return { data: JSON.stringify(cloudState) }; },
+      };
+    },
+  };
+  try {
+    for (const historicalIssuer of [unrelatedIssuer.legalName, ""]) {
+      cloudState = {
+        issuers: [unrelatedIssuer],
+        projects: [{
+          securityId: "123456.SH",
+          shortName: "26左海02",
+          issuerName: historicalIssuer,
+          subjectRating: "AA+",
+          ratingAgency: "联合资信",
+          hiddenRating: "AA",
+        }],
+      };
+      const response = await onRequestGet({
+        env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret, DB },
+        request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26%E5%B7%A6%E6%B5%B702", {
+          headers: { Authorization: "Bearer pw" },
+        }),
+      });
+      assert.equal(response.status, 200);
+      const payload = await response.json();
+      assert.equal(payload.normalized.issuerName, issuerName);
+      assert.equal(payload.normalized.subjectRating || "", "");
+      assert.equal(payload.normalized.ratingAgency || "", "");
+      assert.equal(payload.normalized.impliedRating || "", "");
+      assert.equal(payload.diagnostic.rating.matchedIssuer, "");
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { durationParts, durationToDays, normalizeBondFullNameForProject, calculateAbsTrancheSharePct, inferAbsClassNameFromShortName,
-  applyIssuerCommonFields, replaceProjectWithDmLookup, findIssuer, isAbsProject, normalizeIssuer, generateOpinion } from '../core.js';
+  applyIssuerCommonFields, replaceProjectWithDmLookup, findIssuer, matchProjectIssuer, isAbsProject, normalizeIssuer, generateOpinion } from '../core.js';
 import { normalizeLookupPayload } from '../bond-identity.js';
 import { dataProviderLabel } from '../market-data-source.js';
 
@@ -39,7 +39,7 @@ function appliedProjectHarness() {
     credit: { approvedRatio: 30, investmentTermText: '3年' },
   });
   Object.assign(context, {
-    applyIssuerCommonFields, replaceProjectWithDmLookup, findIssuer, isAbsProject,
+    applyIssuerCommonFields, replaceProjectWithDmLookup, findIssuer, matchProjectIssuer, isAbsProject,
     project: {}, state: { issuers: [issuer] }, selectedIssuerId: '', projectRecognitionMarks: {},
     resetOpinionForDifferentProject() {}, buildDmProjectSourceText: project => project.shortName,
     $: () => ({}), buildProjectRecognitionMarks: () => ({}), fillProjectFields() {}, renderIssuerOptions() {},

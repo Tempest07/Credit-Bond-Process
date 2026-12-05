@@ -934,6 +934,26 @@ export function findIssuer(query, issuers = []) {
     .sort((left, right) => right.score - left.score || right.alias.length - left.alias.length)[0]?.issuer || null;
 }
 
+// An explicit issuer identity is stronger than a bond nickname. Only a whole
+// normalized legal name or registered former-name/alias may resolve it. Do not
+// let short substrings (e.g. 海控 inside 左海控股) authorize another issuer.
+export function findIssuerByIdentity(name, issuers = []) {
+  const identity = compactIssuerText(name);
+  if (!identity) return null;
+  const legalMatches = issuers.filter((issuer) => compactIssuerText(issuer.legalName) === identity);
+  if (legalMatches.length) return legalMatches.length === 1 ? legalMatches[0] : null;
+  const aliasMatches = issuers.filter((issuer) => (issuer.aliases || []).some(
+    (alias) => isSpecificIssuerAlias(alias) && compactIssuerText(alias) === identity,
+  ));
+  return aliasMatches.length === 1 ? aliasMatches[0] : null;
+}
+
+export function matchProjectIssuer(project = {}, issuers = []) {
+  return String(project?.issuerName || "").trim()
+    ? findIssuerByIdentity(project.issuerName, issuers)
+    : findIssuer(project?.shortName || "", issuers);
+}
+
 export function buildBondFullName(shortName, legalName, project = {}) {
   if (!shortName || !legalName) return "";
   const match = shortName.match(/^(\d{2}).*?(SCP|CP|MTN|PPN)(\d{3})(?:[A-Z](?:\/[A-Z])?)?$/i);
