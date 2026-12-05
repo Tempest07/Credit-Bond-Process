@@ -246,3 +246,33 @@ test('QB rejects invalid upstream response shapes and propagates identity-query 
   }
   await assert.rejects(basicFallback(BASIC, { secShortNameList: [name] }, client({ creditBondIssueInfo: new Error('unavailable') })), /unavailable/);
 });
+
+test('QB basic filters invalid targets per-item, chunks >20 discovered codes, and paginates activeBondInfoByIssuer', async () => {
+  const mixed = client({ bondDimInfo: [dimension], creditBondIssueInfo: [issue] });
+  const mixedRows = await basicFallback(BASIC, { securityIdList: [code, 'BADCODE'] }, mixed);
+  assert.equal(mixedRows.length, 1);
+  assert.equal(mixedRows[0].securityId, code);
+
+  const manyIssues = Array.from({ length: 22 }, (_, i) => ({
+    ...issue,
+    ss_sec_code: `${102600001 + i}.IB`,
+    sec_shrt_nm: name,
+  }));
+  const chunkClient = client({
+    creditBondIssueInfo: manyIssues,
+    bondDimInfo: params => params.page === 1 ? params.ss_sec_code.split(',').map(c => ({ ...dimension, ss_sec_code: c, sec_shrt_nm: name })) : [],
+  });
+  const chunkRows = await basicFallback(BASIC, { secShortNameList: [name] }, chunkClient);
+  assert.equal(chunkRows.length, 22);
+  assert.equal(chunkClient.calls.filter(c => c.api === 'bondDimInfo').length, 3);
+
+  const paged = client({
+    issuerInfo: [{ issuer_name: '测试有限公司', institution_code: 'S001211' }],
+    activeBondInfoByIssuer: params => (!params.page || params.page === 1)
+      ? Array.from({ length: 100 }, (_, i) => ({ ...dimension, ss_sec_code: `${102610001 + i}.IB` }))
+      : [{ ...dimension, ss_sec_code: '102610999.IB' }],
+  });
+  const outRows = await basicFallback(OUTSTANDING, { issuerFullName: '测试有限公司' }, paged);
+  assert.equal(outRows.length, 101);
+  assert.equal(paged.calls.filter(c => c.api === 'activeBondInfoByIssuer').length, 2);
+});

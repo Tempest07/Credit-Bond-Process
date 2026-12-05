@@ -192,3 +192,15 @@ test('local valuation service recognizes a QB-only server configuration', async 
   const result = await service('/bond-centre/api/valuation/status','GET');
   assert.equal(result.dmConfigured,true);
 });
+
+test('optional DM fields do not trigger redundant QB calls and auto mode degrades to valid DM rows on QB 429', async () => {
+  const dmRows = [{ securityId: code, cbYtm: 1.85, cbNptm: 99.9 }];
+  const noQb = createFallbackClient({}, request('auto'), { post: async () => dmRows }, { qbClient: qb(() => { throw new Error('must not call QB'); }) });
+  assert.equal(await noQb.post(root + 'bond/market-data/date', { securityIdList: [code], fieldNames: ['cbYtm', 'cbYte', 'cbNptm', 'cbNpte'] }), dmRows);
+
+  const partialDm = [{ securityId: code, newCoupRate: 1.5 }];
+  const rateLimited = createFallbackClient({}, request('auto'), { post: async () => partialDm }, {
+    qbClient: qb(() => { throw Object.assign(new Error('QB 限流'), { status: 429, code: 'qb_rate_limited' }); }),
+  });
+  assert.equal(await rateLimited.post(basic, { securityIdList: [code], fieldNames: ['newCoupRate', 'bondTypeDesc'] }), partialDm);
+});

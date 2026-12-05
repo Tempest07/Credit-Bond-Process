@@ -28,11 +28,14 @@ export async function basicFallback(path, input = {}, client) {
   }
   const discovered = [...byName.values()].flat().map(row => normalizeCode(row.ss_sec_code)).filter(Boolean);
   const requestedCodes = [...new Set([...codes, ...discovered])];
-  if (requestedCodes.length > MAX_TARGETS) return [];
   const codeSet = new Set(requestedCodes);
-  const dimensions = requestedCodes.length ? (await query(client, 'bondDimInfo', {
-    ss_sec_code: requestedCodes.join(','), page: 1, pageSize: MAX_TARGETS,
-  })).filter(row => codeSet.has(normalizeCode(row.ss_sec_code)) && snapshotAllowed(row, client.today)) : [];
+  const rawDimensions = [];
+  for (let offset = 0; offset < requestedCodes.length; offset += MAX_TARGETS) {
+    const batch = requestedCodes.slice(offset, offset + MAX_TARGETS);
+    const batchRows = await queryPaged(client, 'bondDimInfo', { ss_sec_code: batch.join(',') }, MAX_TARGETS);
+    rawDimensions.push(...batchRows);
+  }
+  const dimensions = rawDimensions.filter(row => codeSet.has(normalizeCode(row.ss_sec_code)) && snapshotAllowed(row, client.today));
 
   // Dimension data contains only type / status enum codes. Exact issuance rows
   // provide their documented Chinese descriptions and preserve cancelled issues.
@@ -79,7 +82,25 @@ async function outstanding(input, client) {
     .filter(row => nameKey(row.issuer_name) === nameKey(name));
   const codes = [...new Set(issuers.map(row => cleanText(row.institution_code)).filter(Boolean))];
   if (codes.length !== 1) return [];
-  const rows = await query(client, 'activeBondInfoByIssuer', { ins_code: codes[0] });
+  const firstPage = await query(client, 'activeBondInfoByIssuer', { ins_code: codes[0] });
+  const rows = [...firstPage];
+  if (firstPage.length >= 100) {
+    const pageSize = firstPage.length;
+    const seen = new Set(firstPage.map(row => normalizeCode(row.ss_sec_code)).filter(Boolean));
+    for (let page = 2; page <= 5; page += 1) {
+      const nextPage = await query(client, 'activeBondInfoByIssuer', { ins_code: codes[0], page, pageSize });
+      let added = 0;
+      for (const row of nextPage) {
+        const code = normalizeCode(row.ss_sec_code);
+        if (code && !seen.has(code)) {
+          seen.add(code);
+          added += 1;
+        }
+        rows.push(row);
+      }
+      if (nextPage.length < pageSize || added === 0) break;
+    }
+  }
   return dedupe(rows.filter(row => cleanText(row.issuer_code) === codes[0]
     && (!cleanText(row.issuer_nm) || nameKey(row.issuer_nm) === nameKey(name))
     && normalizeCode(row.ss_sec_code) && snapshotAllowed(row, client.today))
@@ -173,14 +194,24 @@ async function query(client, apiName, params) {
   return rows;
 }
 
+async function queryPaged(client, apiName, params, pageSize = MAX_TARGETS, maxPages = 5) {
+  const collected = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const pageRows = await query(client, apiName, { ...params, page, pageSize });
+    collected.push(...pageRows);
+    if (pageRows.length < pageSize) break;
+  }
+  return collected;
+}
+
 async function mapLimited(items, fn) {
   for (let index = 0; index < items.length; index += 4) await Promise.all(items.slice(index, index + 4).map(fn));
 }
 
 function targetList(value, normalizer) {
   const list = value === undefined || value === null ? [] : Array.isArray(value) ? value : [value];
-  if (list.length > MAX_TARGETS || list.some(item => !normalizer(item))) return [];
-  return [...new Set(list.map(normalizer))];
+  if (list.length > MAX_TARGETS) return [];
+  return [...new Set(list.map(normalizer).filter(Boolean))];
 }
 
 function normalizeCode(value) { const text = cleanText(value).toUpperCase(); return CODE.test(text) ? text : ''; }

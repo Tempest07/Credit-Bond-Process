@@ -27,7 +27,7 @@ export async function ratingsCurvesFallback(path, input = {}, client) {
 async function companyRatings(input, client, end) {
   const names = list(input.comChiNameList).filter(name => name.length <= 200).slice(0, 5);
   if (!names.length) return [];
-  const start = validDate(input.startDate) || `${Number(end.slice(0, 4)) - 5}${end.slice(4)}`;
+  const start = validDate(input.startDate) || subtractYears(end, 5);
   if (start > end) return [];
   const result = [];
   for (const name of names) {
@@ -67,7 +67,7 @@ async function bondRatings(input, client, end) {
   const names = list(input.secShortNameList).slice(0, 5);
   if (!codes.length && !names.length) return [];
   const params = codes.length ? { bond_code_par: codes.join(",") } : { bond_short_name_cn: names.join(",") };
-  const raw = await pages(client, "bondRatingLatest", params);
+  const raw = await pages(client, "bondRatingLatest", params, { allowTruncated: true });
   const start = validDate(input.startDate);
   return raw.flatMap(row => {
     const code = securityCode(row.bond_code_par);
@@ -135,7 +135,7 @@ async function curveRows(input, client, end) {
   const raw = await pages(client, "cdcYieldCurveHis", {
     indexDesc: text(matches[0].curveName), curvePeriodType: "到期",
     periodYStart: Math.min(...terms), periodYEnd: Math.max(...terms), dateStart: start, dateEnd: end,
-  });
+  }, { allowTruncated: true });
   return raw.flatMap(row => {
     const date = dataDate(row.date);
     const term = finite(row.periodY);
@@ -149,7 +149,7 @@ async function curveRows(input, client, end) {
   });
 }
 
-async function pages(client, api, params) {
+async function pages(client, api, params, { allowTruncated = false } = {}) {
   const result = [];
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const rows = await client.query(api, { ...params, page, pageSize: PAGE_SIZE });
@@ -157,7 +157,14 @@ async function pages(client, api, params) {
     if (rows.length < PAGE_SIZE) return result;
   }
   // No arbitrary first-page rating can be called the latest historical rating.
-  return [];
+  return allowTruncated ? result : [];
+}
+
+function subtractYears(dateText, years) {
+  const [year, month, day] = dateText.split("-").map(Number);
+  const targetYear = year - years;
+  const maxDay = new Date(Date.UTC(targetYear, month, 0)).getUTCDate();
+  return `${String(targetYear).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(Math.min(day, maxDay)).padStart(2, "0")}`;
 }
 
 function withMeta(row, client, apiNames, date, fieldMap) {

@@ -204,3 +204,17 @@ test('QB date normalization handles Shanghai midnight and rejects ambiguous / in
   assert.equal(__test__.date('2026-10-21T16:00:00Z'),today);
   assert.equal(__test__.date('2026-02-30'),'');assert.equal(__test__.date('10/22/2026'),'');
 });
+
+test('QB CDC valuation paginates when page 1 is full', async () => {
+  const code2 = '012682406.IB';
+  const qb = client((api, params) => {
+    if (api === 'cdcBondValuation') {
+      if (params.page === 1) return Array.from({ length: 100 }, (_, i) => cdc({ sec_code: i === 0 ? code : '999999.IB' }));
+      return [cdc({ sec_code: code2, val_yield: 1.75, val_clean_price: 99.6 })];
+    }
+    return [];
+  }, [[code, { qbOptionTypeCode: 'NON' }], [code2, { qbOptionTypeCode: 'NON' }]]);
+  const rows = await marketFallback(MARKET, request({ securityIdList: [code, code2] }), qb);
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find(r => r.securityId === code2).cbYtm, 1.75);
+});

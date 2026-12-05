@@ -79,6 +79,12 @@ test("normalizes duplicate inputs and classifies supported security ids", () => 
   assert.equal(__test__.looksLikeSecurityId("102482906.ib"), true);
   assert.equal(__test__.looksLikeSecurityId("250004"), true);
   assert.equal(__test__.looksLikeSecurityId("26测试MTN001"), false);
+  assert.equal(__test__.looksLikeSecurityId(".IB"), false);
+  assert.equal(__test__.looksLikeSecurityId(".SH"), false);
+  assert.equal(__test__.securityIdMatches("123456.SH", "123456.SZ"), false);
+  assert.equal(__test__.securityIdMatches("123456.SH", "123456.IB"), false);
+  assert.equal(__test__.securityIdMatches("123456.SH", "123456"), true);
+  assert.equal(__test__.securityIdMatches("123456.SH", "123456.SH"), true);
 });
 
 function context({ queries, post }) {

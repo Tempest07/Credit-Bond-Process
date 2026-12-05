@@ -1543,9 +1543,10 @@ function dmCompanyRatingRowMatches(row, normalized) {
   if (societyCode) {
     return String(pickFirstString(row, ["society_code", "societyCode"])).trim().toUpperCase() === societyCode;
   }
-  const issuerName = normalizeIssuerMatchText(normalized?.issuerName || "");
-  const rowName = normalizeIssuerMatchText(pickFirstString(row, ["com_chi_name", "comChiName"]));
-  return Boolean(issuerName && rowName && issuerMatchScore(rowName, issuerName) >= 90);
+  const issuerName = String(normalized?.issuerName || "").trim();
+  const rowName = pickFirstString(row, ["com_chi_name", "comChiName"]);
+  if (!issuerName || !rowName) return false;
+  return Boolean(findIssuerByIdentity(issuerName, [{ legalName: rowName }]));
 }
 
 function dmBondRatingRowMatches(row, normalized) {
@@ -1951,7 +1952,9 @@ function matchIssuerForRating(normalized, issuers) {
       }
     }
   }
-  return best?.issuer ? { ...best.issuer, matchedBy: best.matchedBy, matchedTarget: best.matchedTarget, matchedRecordType: "issuer" } : null;
+  return best?.issuer && best.score >= 100
+    ? { ...best.issuer, matchedBy: best.matchedBy, matchedTarget: best.matchedTarget, matchedRecordType: "issuer" }
+    : null;
 }
 
 function issuerMatchScore(name, target) {
@@ -2333,10 +2336,10 @@ async function lookupDmGuarantorRatings(dm, input = {}, { asOfDate = "" } = {}) 
 
   const ratingRows = sources.flatMap((source) => source.rows || []);
   guaranteeInfo.guarantors = guaranteeInfo.guarantors.map((guarantor) => {
-    const target = normalizeIssuerMatchText(guarantor.name);
+    const targetName = String(guarantor?.name || "").trim();
     const row = latestDmRatingRow(ratingRows, asOfDate, (candidate) => {
-      const candidateName = normalizeIssuerMatchText(pickFirstString(candidate, ["com_chi_name", "comChiName"]));
-      return Boolean(target && candidateName && issuerMatchScore(candidateName, target) >= 90)
+      const candidateName = pickFirstString(candidate, ["com_chi_name", "comChiName"]);
+      return Boolean(targetName && candidateName && findIssuerByIdentity(targetName, [{ legalName: candidateName }]))
         && Boolean(externalDmRating(candidate, { requireInstitution: true }));
     });
     const rating = externalDmRating(row, { requireInstitution: true });

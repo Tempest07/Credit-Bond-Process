@@ -3193,3 +3193,9 @@ test("full-name discovery verifies an old issue by code and never picks ambiguou
   assert.equal((await __test__.discoverFullNameBond(incorrectBasic,name)).securityId, "");
   assert.equal(__test__.fullNameIdentity(name),__test__.fullNameIdentity("测试集团有限公司二〇二四年度第3期中期票据"));
 });
+
+test("valuation sameSecurity compares normalized securityId first and strips parenthetical tags on short names", () => {
+  assert.equal(valuationTest.sameSecurity({ securityId: "102600001.IB", shortName: "26测试01" }, { securityId: "102600001.IB", shortName: "26测试01(科创债)" }), true);
+  assert.equal(valuationTest.sameSecurity({ securityId: "102600002.IB", shortName: "26测试01" }, { securityId: "102600001.IB", shortName: "26测试01" }), false);
+  assert.equal(valuationTest.sameSecurity({ shortName: "26测试01（科创债）" }, { shortName: "26测试01" }), true);
+});

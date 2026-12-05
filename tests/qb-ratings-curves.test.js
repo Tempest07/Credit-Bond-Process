@@ -168,3 +168,17 @@ test("QB curve normalizes Chinese brackets/fullwidth plus without changing the e
   const qb = client(api => api === "cdcCurveDictNew" ? [dictionary({ curveName: "中债中短期票据收益率曲线（AA＋）" })] : [node({ indexDesc: "中债中短期票据收益率曲线（AA＋）" }), node({ indexDesc: "中债中短期票据收益率曲线(AA)" })]);
   assert.equal((await ratingsCurvesFallback(curve, curveInput({ curveName: name }), qb)).length, 1);
 });
+
+test("QB ratings clamps Feb 29 leap-day 5-year lookback to Feb 28 and retains collected rows on capped bond rating pages", async () => {
+  const leapClient = {
+    calls: [], today: "2028-02-29", fetchedAt: "2028-02-29T05:00:00Z",
+    async query(api, params) { this.calls.push({ api, params }); return []; },
+  };
+  await ratingsCurvesFallback(company, { comChiNameList: ["测试发行人有限公司"], endDate: "2028-02-29" }, leapClient);
+  assert.equal(leapClient.calls[0].params.rating_date_start, 20230228);
+
+  const sample = { bond_code_par: "123456.SH", bond_short_name_cn: "26测试01", bond_ratingdate_latest: "2026-10-21", bond_ratinglevel_latest: "AA+", bond_rating_agcy: "联合资信" };
+  const fullBondClient = client(() => Array.from({ length: 200 }, () => sample));
+  const bondRows = await ratingsCurvesFallback(bond, { securityIdList: ["123456.SH"] }, fullBondClient);
+  assert.equal(bondRows.length, 1000);
+});

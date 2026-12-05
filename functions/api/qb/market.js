@@ -75,7 +75,7 @@ async function valuations(input, client) {
     const addTask=(institution,task)=>{institutions.push(institution);tasks.push(task);};
     const cbCodes=codes.filter(code=>!cbDone.has(code));
     if(wantsCb&&!failures.has('CDC')&&cbCodes.length)addTask('CDC',(async()=>{
-      const rows=await client.query('cdcBondValuation',{bond_code_par:cbCodes.join(','),date:day});
+      const rows=await queryPaged(client,'cdcBondValuation',{bond_code_par:cbCodes.join(','),date:day},100,5);
       const grouped=new Map();
       for(const row of rows){const code=fullCode(row.sec_code);if(!cbCodes.includes(code)||date(row.valuate_date)!==day)continue;
         const venue={IB:'CIB',SH:'SSE',SZ:'SZE',BJ:'BSE'}[code.split('.')[1]];
@@ -161,7 +161,7 @@ function mergeMeta(a,b){return {...b,apiNames:[...new Set([...(a?.apiNames||[]),
 async function fillOptionClassification(codes,client){
   const missing=codes.filter(code=>!client.scope.basicByCode.get(code)?.qbOptionTypeCode);
   if(!missing.length)return;
-  const rows=await client.query('bondDimInfo',{ss_sec_code:missing.join(','),page:1,pageSize:20}).catch(error=>{
+  const rows=await queryPaged(client,'bondDimInfo',{ss_sec_code:missing.join(',')},20,5).catch(error=>{
     if(isQbStopError(error))throw error;
     return [];
   });
@@ -219,6 +219,17 @@ async function primary(input,client){
     }
   }
   return rows;
+}
+
+async function queryPaged(client,api,params,pageSize,maxPages=5){
+  const collected=[];
+  for(let page=1;page<=maxPages;page+=1){
+    const pageRows=await client.query(api,{...params,page,pageSize});
+    if(!Array.isArray(pageRows))return collected;
+    collected.push(...pageRows);
+    if(pageRows.length<pageSize)break;
+  }
+  return collected;
 }
 
 export const __test__={date,pickCdc};

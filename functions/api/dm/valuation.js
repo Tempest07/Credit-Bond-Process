@@ -1400,8 +1400,15 @@ function offeringMatches(targetOffering, candidateOffering) {
 }
 
 function sameSecurity(candidate, target) {
-  const targetName = normalizeName(target.shortName);
-  return Boolean(targetName && normalizeName(candidate.shortName) === targetName);
+  const candidateId = normalizeName(candidate?.securityId || candidate?.security_id || "");
+  const targetId = normalizeName(target?.securityId || target?.security_id || "");
+  if (candidateId && targetId) return candidateId === targetId;
+  const targetName = normalizeBaseShortName(target?.shortName);
+  return Boolean(targetName && normalizeBaseShortName(candidate?.shortName) === targetName);
+}
+
+function normalizeBaseShortName(value = "") {
+  return normalizeName(String(value || "").replace(/[（(][^）)]{1,24}[）)]/g, ""));
 }
 
 function normalizeName(value = "") {
@@ -1442,6 +1449,7 @@ export const __test__ = {
   enforceSingleAnchorReliability,
   filterNumericOutliers,
   latestValuationDate,
+  sameSecurity,
   normalizeCurveRating,
   normalizeCurveTerms,
   previousChinaBusinessDate,

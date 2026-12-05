@@ -213,7 +213,7 @@ function normalizeQueries(value) {
 
 function looksLikeSecurityId(value = "") {
   const text = String(value || "").trim().toUpperCase();
-  return /\.(?:IB|SH|SZ)$/.test(text) || /^\d{6,12}$/.test(text);
+  return /^[A-Z0-9]{4,12}\.(?:IB|SH|SZ)$/.test(text) || /^\d{6,12}$/.test(text);
 }
 
 function basicRowMatchesQuery(row, query) {
@@ -226,7 +226,11 @@ function basicRowMatchesQuery(row, query) {
 function securityIdMatches(left, right) {
   const a = normalizeSecurityId(left);
   const b = normalizeSecurityId(right);
-  return a === b || stripVenue(a) === stripVenue(b);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const venuePattern = /\.(?:IB|SH|SZ)$/i;
+  if (venuePattern.test(a) && venuePattern.test(b)) return false;
+  return stripVenue(a) === stripVenue(b);
 }
 
 function stripVenue(value = "") {
@@ -250,4 +254,5 @@ export const __test__ = {
   looksLikeSecurityId,
   normalizeQueries,
   resolveQueries,
+  securityIdMatches,
 };

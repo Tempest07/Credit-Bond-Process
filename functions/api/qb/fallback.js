@@ -9,6 +9,7 @@ const canonical = value => String(value ?? '').normalize('NFKC').replace(/\s+/g,
 const snake = key => key.replace(/[A-Z]/g, c => '_' + c.toLowerCase());
 const numericFields = new Set(['newcouprate','isscouprate','couponrate','planissueamount','actuissueamount','actuissamut',
   'cbytm','cbyte','cbnptm','cbnpte','csytm','csyte','csnptm','csnpte','yield']);
+const OPTIONAL_DM_FIELDS = new Set(['cbYte', 'csYte', 'cbNpte', 'csNpte', 'spiderYield', 'ratingOutlook']);
 const validField = (value, key) => present(value) && (!numericFields.has(key.replaceAll('_','').toLowerCase())
   || typeof value === 'number' || typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim()) && Number.isFinite(Number(value)));
 const get = (row, key) => validField(row?.[key], key) ? row[key] : validField(row?.[snake(key)], key) ? row[snake(key)] : undefined;
@@ -65,7 +66,7 @@ export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs =
         if (/HTTP (?:401|403|429)|无订阅|Timeout|timed? ?out|abort/i.test(String(error?.message))) unavailable.set(path, error);
       }
       remember(input, dmRows);
-      if (!dmError && complete(dmRows, input)) return original;
+      if (!dmError && complete(dmRows, input, path)) return original;
       const adaptedInput = { ...input };
       if (!adaptedInput.comChiNameList && list(input.societyCodeList).length) {
         adaptedInput.comChiNameList = list(input.societyCodeList).map(value => qb.scope.issuerNameBySocietyCode.get(canonical(value))).filter(Boolean);
@@ -80,7 +81,7 @@ export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs =
       }
       catch (error) {
         signal?.throwIfAborted();
-        if (isQbStopError(error)) throw error;
+        if (isQbStopError(error) && (mode === 'qb' || dmError || !dmRows.length)) throw error;
         if (mode === 'qb') throw new Error('QB 查询暂时失败，请稍后重试。');
         if (dmError) throw new Error('DM 与 QB 均未取得可用数据，请稍后重试。');
         return original;
@@ -115,13 +116,26 @@ function replaceRows(original, merged) {
   return merged;
 }
 
-function complete(dmRows, input) {
+function complete(dmRows, input, path = '') {
   if (!dmRows.length) return false;
   const fields = list(input.fieldNames);
-  if (!fields.length) return false;
+  if (!fields.length) {
+    if (/\/bond\/basic-info\/(?:info|outstanding-bonds)$/.test(String(path || ''))) {
+      const codes = list(input.securityIdList).map(canonical);
+      const targets = codes.length ? codes.map(id => dmRows.filter(row => code(row) === id)) : [dmRows];
+      return targets.every(group => group.length && group.every(row =>
+        present(get(row, 'securityId'))
+        && (present(get(row, 'secShortName')) || present(get(row, 'issuerName')))
+        && present(get(row, 'newCoupRate'))
+      ));
+    }
+    return false;
+  }
+  const requiredFields = fields.filter(field => !OPTIONAL_DM_FIELDS.has(field));
+  const checkedFields = requiredFields.length ? requiredFields : fields;
   const codes = list(input.securityIdList).map(canonical);
   const targets = codes.length ? codes.map(id => dmRows.filter(row => code(row) === id)) : [dmRows];
-  return targets.every(group => group.length && fields.every(field => group.some(row => present(get(row, field)))));
+  return targets.every(group => group.length && checkedFields.every(field => group.some(row => present(get(row, field)))));
 }
 
 async function dispatch(path, input, client) {
