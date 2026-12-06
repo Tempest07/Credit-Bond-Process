@@ -1565,3 +1565,16 @@ test("suggestProjectCutoff skips 簿记管理人 text, picks end time in range, 
   );
   assert.equal(earlyJan.items[0].paymentDate, "2026-12-31");
 });
+
+test("parseIssuanceAdvertisement resolves weekday compound 起息缴款 dates", () => {
+  const parsed = parseIssuanceAdvertisement(
+    "【截标通知】26粤高速MTN001(并购)，代码102684824.IB，全场3.83倍，最终票面1.65%，下周一起息缴款，感谢支持！",
+    new Date("2026-12-04T12:00:00+08:00"),
+  );
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].securityCode, "102684824.IB");
+  assert.equal(parsed.items[0].fullMarketMultiple, 3.83);
+  assert.equal(parsed.items[0].couponRate, 1.65);
+  assert.equal(parsed.items[0].paymentDate, "2026-12-07");
+  assert.equal(parsed.items[0].startDate, "2026-12-07");
+});

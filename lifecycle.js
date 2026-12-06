@@ -4,8 +4,8 @@ import {
   normalizeGuaranteeInfo,
   normalizeRatingAgency,
   parseUnderwriterNames,
-} from "./core.js?v=20261205v5532";
-import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261205v5532";
+} from "./core.js?v=20261206v5533";
+import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261206v5533";
 
 const PROJECT_STATUSES = new Set([
   "未投标",
@@ -1405,15 +1405,22 @@ function parseIssuerName(text) {
 }
 
 function parseLabeledDate(text, label, referenceDate) {
-  const line = text.match(new RegExp(`${label}(?:日期)?[：:\\s]*([^\\n，,]+)`))?.[1] || "";
-  const relative = line.match(/(今天|今日|明天|明日)/)?.[1]
-    || text.match(new RegExp(`(今天|今日|明天|明日)(?:配售)?${label}`))?.[1]
-    || text.match(new RegExp(`${label}(?:日期)?[：:\\s]*(今天|今日|明天|明日)`))?.[1];
+  const otherLabel = label === "缴款" ? "起息" : label === "起息" ? "(?:配售)?(?:缴款|缴付|付款|到账)" : "";
+  const connector = "(?:并|及|与|和|[、/／,，])?";
+  const pairedLabel = otherLabel
+    ? `(?:${otherLabel}${connector})?(?:配售)?${label}(?:${connector}${otherLabel})?`
+    : `(?:配售)?${label}`;
+  const relativeToken = "(今天|今日|明天|明日|次日|后天|后日|(?:(?:本|这|下)?周|星期)[一二三四五六日天])";
+  const line = text.match(new RegExp(`${pairedLabel}(?:日期|日|时间)?[：:\\s]*([^\\n，,]+)`))?.[1] || "";
+  const relative = line.match(new RegExp(relativeToken))?.[1]
+    || text.match(new RegExp(`${relativeToken}${pairedLabel}`))?.[1]
+    || text.match(new RegExp(`${pairedLabel}(?:日期|日|时间)?[：:\\s]*${relativeToken}`))?.[1];
   if (relative) return inferRelativeDate(relative, referenceDate);
-  const iso = line.match(/(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?/);
+  const iso = line.match(/(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?/)
+    || text.match(new RegExp(`(20\\d{2})[-/.年](\\d{1,2})[-/.月](\\d{1,2})日?${pairedLabel}`));
   if (iso) return `${iso[1]}-${String(iso[2]).padStart(2, "0")}-${String(iso[3]).padStart(2, "0")}`;
   const monthDay = line.match(/(?:(\d{1,2})月)?(\d{1,2})日/)
-    || text.match(new RegExp(`(?:(\\d{1,2})月)?(\\d{1,2})日${label}`));
+    || text.match(new RegExp(`(?:(\\d{1,2})月)?(\\d{1,2})日${pairedLabel}`));
   return monthDay
     ? inferPaymentDate(Number(monthDay[2]), monthDay[1] ? Number(monthDay[1]) : null, referenceDate)
     : "";
@@ -1421,7 +1428,24 @@ function parseLabeledDate(text, label, referenceDate) {
 
 function inferRelativeDate(value, referenceDate) {
   const date = new Date(referenceDate);
-  if (["明天", "明日"].includes(value)) date.setDate(date.getDate() + 1);
+  if (Number.isNaN(date.getTime())) return "";
+  const offsets = { 今天: 0, 今日: 0, 明天: 1, 明日: 1, 次日: 1, 后天: 2, 后日: 2 };
+  if (Object.hasOwn(offsets, value)) {
+    date.setDate(date.getDate() + offsets[value]);
+    return localDate(date);
+  }
+  const weekday = String(value || "").match(/^((?:本|这|下)?周|星期)([一二三四五六日天])$/);
+  if (weekday) {
+    const targetIsoDay = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 }[weekday[2]];
+    const currentIsoDay = date.getDay() || 7;
+    const prefix = weekday[1];
+    const dayOffset = prefix === "下周"
+      ? 7 - currentIsoDay + targetIsoDay
+      : ["本周", "这周"].includes(prefix)
+        ? targetIsoDay - currentIsoDay
+        : (targetIsoDay - currentIsoDay + 7) % 7;
+    date.setDate(date.getDate() + dayOffset);
+  }
   return localDate(date);
 }
 

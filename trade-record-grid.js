@@ -1,8 +1,8 @@
 import {
   TRADE_RECORD_COLUMNS,
   normalizeTradeRecord,
-} from "./trade-record-converter.js?v=20261205v5532";
-import { dataProviderLabel, isMarketDataSource, marketDataProvenance } from './market-data-source.js?v=20261205v5532';
+} from "./trade-record-converter.js?v=20261206v5533";
+import { dataProviderLabel, isMarketDataSource, marketDataProvenance } from './market-data-source.js?v=20261206v5533';
 
 export const TRADE_RECORD_DM_COLUMNS = ["债券简称", "债券类型", "估值收益率"];
 const TRADE_RECORD_DATE_COLUMNS = new Set(["谈判日", "交易日"]);

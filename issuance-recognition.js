@@ -1,6 +1,6 @@
 // Shared by the API and browser: model output is untrusted until validated.
 import { paymentReceiptCodeIdentity as codeIdentity, samePaymentReceiptCode as sameCode,
-  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261205v5532';
+  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261206v5533';
 
 export const ISSUANCE_FIELDS = {
   securityCode: "债券代码", durationText: "期限", issueScale: "发行规模（亿元）",
@@ -13,7 +13,14 @@ const compact = (value) => String(value ?? "").normalize("NFKC").replace(/\s+/g,
 const relativeDatePattern = "(?:今天|今日|明天|明日|次日|后天|后日|(?:(?:本|这|下)?周|星期)[一二三四五六日天])";
 const explicitDatePattern = "(?:(?:\\d{4})[年/.-])?\\d{1,2}[月/.-]\\d{1,2}日?";
 const combinedDatePattern = `${relativeDatePattern}(?:${explicitDatePattern}|\\(${explicitDatePattern}\\))`;
-const nameKey = (value) => compact(value).toUpperCase().replace(/[（(](?:科创债?|绿色债?|碳中和债?)[）)]/g, "");
+const paymentVerbPattern = "(?:配售)?(?:缴款|缴付|付款|到账)";
+const dateVerbConnector = "(?:并|及|与|和|[、/／,，])?";
+const dateActionSuffix = `(?:(?:${paymentVerbPattern}|起息)(?:${dateVerbConnector}(?:${paymentVerbPattern}|起息))*)?(?:日期?|时间)?`;
+const TRANCHE_TAG_GUARD = /[A-Z0-9]|品种|期|档|优先|夹层|次级|^[第]?[一二三四五六七八九十甲乙丙丁]+$/;
+const stripBondLabelTags = (value) => value.replace(/[（(]([\p{Script=Han}·/+、-]{2,20})[）)]/gu, (full, inner) => (
+  TRANCHE_TAG_GUARD.test(inner) ? full : ""
+));
+const nameKey = (value) => stripBondLabelTags(compact(value).toUpperCase());
 const codeKey = (value) => compact(value).toUpperCase().replace(/\.(?:SH|SZ|IB)$/, "");
 const hasQuote = (text, quote) => Boolean(compact(quote)) && compact(text).includes(compact(quote));
 const escapePattern = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -227,8 +234,9 @@ export function validateSemanticResult(request, result) {
         .map((quote) => quote.trim())
         .filter((quote) => quote && isSharedFor(quote, target, request.tranches, request.text)
           && !evidenceHeadingConflict(request.text, quote, target, request.tranches));
+      const sharedForTarget = shared.filter((quote) => isSharedFor(quote, target, request.tranches, request.text));
       const inferredPayment = explicitPaymentDateFromEvidence(
-        [source, ...shared.filter((quote) => isSharedFor(quote, target, request.tranches, request.text)), ...scopedNoticeEvidence],
+        [source, ...sharedForTarget, ...scopedNoticeEvidence],
         request.noticeDate,
       ) || paymentFooter;
       if (inferredPayment?.error) {
@@ -239,9 +247,18 @@ export function validateSemanticResult(request, result) {
         item.paymentDate = inferredPayment.date;
         item.evidence.paymentDate = inferredPayment.evidence;
       }
-      if (!item.startDate && startFooter?.date) {
-        item.startDate = startFooter.date;
-        item.evidence.startDate = startFooter.evidence;
+      const inferredStart = explicitPaymentDateFromEvidence(
+        [source, ...sharedForTarget, ...scopedNoticeEvidence],
+        request.noticeDate,
+        { field: "startDate" },
+      ) || startFooter;
+      if (inferredStart?.error) {
+        errors.push(`${prefix}起息日期：${inferredStart.error}`);
+        item.startDate = "";
+        delete item.evidence.startDate;
+      } else if (!item.startDate && inferredStart?.date) {
+        item.startDate = inferredStart.date;
+        item.evidence.startDate = inferredStart.evidence;
       }
     }
     if (outcome === "unknown" || (!noIssue && item.couponRate == null)) errors.push(`${prefix}尚无明确最终票息，不能确认中标结果。`);
@@ -272,7 +289,10 @@ function otherBondNames(text, tranches) {
     /(?<!\d)\d{2}[\p{Script=Han}·]{2,24}[A-Z]?\d{1,4}[A-Z]*(?![A-Z\d])/gu];
   return patterns.some(pattern => [...value.matchAll(pattern)].some(match =>
     !/^\d{2}(?:年|月|日|天|亿元|万元)/.test(match[0])
-    && !tranches.some(t => trancheNames(t).includes(match[0]))));
+    && !tranches.some(t => trancheNames(t).some(name => (
+      name === match[0]
+      || (name.startsWith(match[0]) && /^[（(]/.test(name.slice(match[0].length)) && value.startsWith(name, match.index))
+    )))));
 }
 
 function withoutTransferDestinations(source, target, tranches) {
@@ -470,7 +490,9 @@ function isPaymentFooterEvidence(quote, footer, noticeDate, field = 'paymentDate
 
 function explicitPaymentDateFromEvidence(sources, noticeDate, { includeAbsolute = false, strict = false, field = 'paymentDate' } = {}) {
   const relative = relativeDatePattern;
-  const payment = field === 'startDate' ? '起息' : "(?:配售)?(?:缴款|缴付|付款|到账)";
+  const payment = field === 'startDate'
+    ? `(?:${paymentVerbPattern}${dateVerbConnector})?起息(?:${dateVerbConnector}${paymentVerbPattern})?`
+    : `(?:起息${dateVerbConnector})?${paymentVerbPattern}(?:${dateVerbConnector}起息)?`;
   const combinedPatterns = [
     new RegExp(`(${combinedDatePattern})(?:为|是|进行|安排)?${payment}`, "g"),
     new RegExp(`${payment}(?:日期|时间|日)?(?:为|是|安排在|定于)?(${combinedDatePattern})`, "g"),
@@ -556,7 +578,7 @@ function chineseNumber(text) {
 
 export function resolveNoticeDate(raw, reference) {
   const value = compact(raw);
-  const combined = value.match(new RegExp(`^(?:于)?(${relativeDatePattern})(?:(${explicitDatePattern})|\\((${explicitDatePattern})\\))(?:缴款|缴付|付款|到账|起息)?$`));
+  const combined = value.match(new RegExp(`^(?:于)?(${relativeDatePattern})(?:(${explicitDatePattern})|\\((${explicitDatePattern})\\))${dateActionSuffix}$`));
   if (combined) {
     const relativeDate = resolveNoticeDate(combined[1], reference);
     const explicit = combined[2] || combined[3];
@@ -565,7 +587,7 @@ export function resolveNoticeDate(raw, reference) {
     if (relativeDate !== explicitDate) throw new Error(`“${combined[1]}”按原通知日期应为${relativeDate}，与原文“${explicit}”不一致，请核对原通知日期或缴款安排。`);
     return relativeDate;
   }
-  const relativeValue = value.match(/^(?:于)?(今天|今日|明天|明日|次日|后天|后日)(?:缴款|缴付|付款|到账)?(?:日)?$/)?.[1] || value;
+  const relativeValue = value.match(new RegExp(`^(?:于)?(今天|今日|明天|明日|次日|后天|后日)${dateActionSuffix}$`))?.[1] || value;
   const offset = { 今天: 0, 今日: 0, 明天: 1, 明日: 1, 次日: 1, 后天: 2, 后日: 2 }[relativeValue];
   if (offset != null) {
     if (!validDate(reference)) throw new Error("请先填写原通知日期，不能按录入日猜测。");
@@ -573,7 +595,7 @@ export function resolveNoticeDate(raw, reference) {
     date.setUTCDate(date.getUTCDate() + offset);
     return date.toISOString().slice(0, 10);
   }
-  const weekday = value.match(/^(?:于)?((?:本|这|下)?周|星期)([一二三四五六日天])(?:缴款|缴付|付款|到账)?(?:日)?$/);
+  const weekday = value.match(new RegExp(`^(?:于)?((?:本|这|下)?周|星期)([一二三四五六日天])${dateActionSuffix}$`));
   if (weekday) {
     if (!validDate(reference)) throw new Error("请先填写原通知日期，不能按录入日猜测。");
     const targetIsoDay = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 }[weekday[2]];
@@ -588,7 +610,7 @@ export function resolveNoticeDate(raw, reference) {
     date.setUTCDate(date.getUTCDate() + dayOffset);
     return date.toISOString().slice(0, 10);
   }
-  const match = value.match(/^(?:(\d{4})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?$/);
+  const match = value.match(new RegExp(`^(?:(\\d{4})[年/.-])?(\\d{1,2})[月/.-](\\d{1,2})日?${dateActionSuffix}$`));
   if (!match || (!match[1] && !validDate(reference))) throw new Error("请补充可确认的完整日期或通知日期。");
   const date = `${match[1] || reference.slice(0, 4)}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
   if (!validDate(date)) throw new Error("日期不存在。");

@@ -391,3 +391,157 @@ test("cancel and later requests suppress stale success and stale failure", async
   first.reject(new Error("late failure")); assert.equal(await old, null);
   assert.ok(session.take({ projectId: "b" }));
 });
+
+test("recognizes tagged bonds like (并购) and compound payment/value date phrases like 下周一起息缴款", () => {
+  const notice = "【截标通知】26粤高速MTN001(并购)，代码102684824.IB，全场3.83倍，最终票面1.65%，下周一起息缴款，感谢支持！";
+  assert.equal(resolveNoticeDate("明日起息", "2026-12-04"), "2026-12-05");
+  assert.equal(resolveNoticeDate("下周一起息", "2026-12-04"), "2026-12-07");
+  assert.equal(resolveNoticeDate("下周一起息缴款", "2026-12-04"), "2026-12-07");
+  assert.equal(resolveNoticeDate("下周一缴款起息", "2026-12-04"), "2026-12-07");
+  assert.equal(resolveNoticeDate("下周一起息并缴款", "2026-12-04"), "2026-12-07");
+  assert.equal(resolveNoticeDate("12月7日起息缴款", "2026-12-04"), "2026-12-07");
+
+  for (const projShortName of ["26粤高速MTN001(并购)", "26粤高速MTN001（并购）", "26粤高速MTN001"]) {
+    const req = {
+      text: notice,
+      noticeDate: "2026-12-04",
+      tranches: [{ id: "t1", shortName: projShortName, securityCode: "", durationText: "3Y" }],
+    };
+    for (const dateRaw of ["下周一", "下周一起息缴款", null]) {
+      const modelOut = {
+        items: [{
+          shortName: projShortName,
+          sourceText: notice,
+          outcome: "issued",
+          outcomeEvidence: "",
+          fields: {
+            securityCode: { raw: "102684824.IB", evidence: "代码102684824.IB" },
+            durationText: { raw: null, evidence: "" },
+            issueScale: { raw: null, evidence: "" },
+            fullMarketMultiple: { raw: "3.83倍", evidence: "全场3.83倍" },
+            marginalMultiple: { raw: null, evidence: "" },
+            couponRate: { raw: "1.65%", evidence: "最终票面1.65%" },
+            paymentDate: dateRaw ? { raw: dateRaw, evidence: "下周一起息缴款" } : { raw: null, evidence: "" },
+            startDate: dateRaw ? { raw: dateRaw, evidence: "下周一起息缴款" } : { raw: null, evidence: "" },
+          },
+        }],
+        sharedEvidence: [],
+      };
+      const parsed = validateSemanticResult(req, modelOut);
+      assert.equal(parsed.canApply, true, `${projShortName}/${dateRaw}: ${parsed.errors.join(";")}`);
+      assert.equal(parsed.items[0].securityCode, "102684824.IB");
+      assert.equal(parsed.items[0].couponRate, 1.65);
+      assert.equal(parsed.items[0].fullMarketMultiple, 3.83);
+      assert.equal(parsed.items[0].paymentDate, "2026-12-07");
+      assert.equal(parsed.items[0].startDate, "2026-12-07");
+    }
+  }
+
+  // Distinct bond or tranche qualifiers must remain strictly separated
+  const contaminated = validateSemanticResult(
+    {
+      text: "26粤高速MTN001(并购)票面1.65%，26粤高速MTN002(并购)票面1.85%",
+      noticeDate: "2026-12-04",
+      tranches: [{ id: "t1", shortName: "26粤高速MTN001(并购)", securityCode: "", durationText: "3Y" }],
+    },
+    {
+      items: [{
+        shortName: "26粤高速MTN001(并购)",
+        sourceText: "26粤高速MTN001(并购)票面1.65%，26粤高速MTN002(并购)票面1.85%",
+        outcome: "issued",
+        outcomeEvidence: "",
+        fields: {
+          securityCode: { raw: null, evidence: "" }, durationText: { raw: null, evidence: "" },
+          issueScale: { raw: null, evidence: "" }, fullMarketMultiple: { raw: null, evidence: "" },
+          marginalMultiple: { raw: null, evidence: "" }, couponRate: { raw: "1.65%", evidence: "票面1.65%" },
+          paymentDate: { raw: null, evidence: "" }, startDate: { raw: null, evidence: "" },
+        },
+      }],
+      sharedEvidence: [],
+    },
+  );
+  assert.equal(contaminated.canApply, false);
+
+  const trancheQualifiedOwn = validateSemanticResult(
+    {
+      text: "26测试MTN001(品种一)，票面1.65%，明日缴款。",
+      noticeDate: "2026-12-04",
+      tranches: [
+        { id: "t1", shortName: "26测试MTN001(品种一)", securityCode: "", durationText: "3Y" },
+        { id: "t2", shortName: "26测试MTN001(品种二)", securityCode: "", durationText: "5Y" },
+      ],
+    },
+    {
+      items: [{
+        shortName: "26测试MTN001(品种一)",
+        sourceText: "26测试MTN001(品种一)，票面1.65%，明日缴款。",
+        outcome: "issued",
+        outcomeEvidence: "",
+        fields: {
+          securityCode: { raw: null, evidence: "" }, durationText: { raw: null, evidence: "" },
+          issueScale: { raw: null, evidence: "" }, fullMarketMultiple: { raw: null, evidence: "" },
+          marginalMultiple: { raw: null, evidence: "" }, couponRate: { raw: "1.65%", evidence: "票面1.65%" },
+          paymentDate: { raw: "明日", evidence: "明日缴款" }, startDate: { raw: null, evidence: "" },
+        },
+      }],
+      sharedEvidence: [],
+    },
+  );
+  assert.equal(trancheQualifiedOwn.canApply, true, trancheQualifiedOwn.errors.join(";"));
+  assert.equal(trancheQualifiedOwn.items[0].paymentDate, "2026-12-05");
+  assert.equal(trancheQualifiedOwn.items[0].startDate, "");
+
+  const trancheQualifiedMixed = validateSemanticResult(
+    {
+      text: "26测试MTN001(品种一)，票面1.65%；26测试MTN001(品种二)，票面1.95%。",
+      noticeDate: "2026-12-04",
+      tranches: [
+        { id: "t1", shortName: "26测试MTN001(品种一)", securityCode: "", durationText: "3Y" },
+        { id: "t2", shortName: "26测试MTN001(品种二)", securityCode: "", durationText: "5Y" },
+      ],
+    },
+    {
+      items: [{
+        shortName: "26测试MTN001(品种一)",
+        sourceText: "26测试MTN001(品种一)，票面1.65%；26测试MTN001(品种二)，票面1.95%。",
+        outcome: "issued",
+        outcomeEvidence: "",
+        fields: {
+          securityCode: { raw: null, evidence: "" }, durationText: { raw: null, evidence: "" },
+          issueScale: { raw: null, evidence: "" }, fullMarketMultiple: { raw: null, evidence: "" },
+          marginalMultiple: { raw: null, evidence: "" }, couponRate: { raw: "1.65%", evidence: "票面1.65%" },
+          paymentDate: { raw: null, evidence: "" }, startDate: { raw: null, evidence: "" },
+        },
+      }],
+      sharedEvidence: [],
+    },
+  );
+  assert.equal(trancheQualifiedMixed.canApply, false, "distinct tranche qualifiers must remain strictly separated");
+
+  // Start-only notice must not invent paymentDate; payment-only notice must not invent startDate
+  const startOnly = validateSemanticResult(
+    {
+      text: "26粤高速MTN001(并购)，最终票面1.65%，明日起息。",
+      noticeDate: "2026-12-04",
+      tranches: [{ id: "t1", shortName: "26粤高速MTN001(并购)", securityCode: "", durationText: "3Y" }],
+    },
+    {
+      items: [{
+        shortName: "26粤高速MTN001(并购)",
+        sourceText: "26粤高速MTN001(并购)，最终票面1.65%，明日起息。",
+        outcome: "issued",
+        outcomeEvidence: "",
+        fields: {
+          securityCode: { raw: null, evidence: "" }, durationText: { raw: null, evidence: "" },
+          issueScale: { raw: null, evidence: "" }, fullMarketMultiple: { raw: null, evidence: "" },
+          marginalMultiple: { raw: null, evidence: "" }, couponRate: { raw: "1.65%", evidence: "最终票面1.65%" },
+          paymentDate: { raw: null, evidence: "" }, startDate: { raw: "明日", evidence: "明日起息" },
+        },
+      }],
+      sharedEvidence: [],
+    },
+  );
+  assert.equal(startOnly.canApply, true, startOnly.errors.join(";"));
+  assert.equal(startOnly.items[0].startDate, "2026-12-05");
+  assert.equal(startOnly.items[0].paymentDate, "");
+});
