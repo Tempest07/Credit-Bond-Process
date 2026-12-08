@@ -1,4 +1,4 @@
-import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261208v5534";
+import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261208v5535";
 
 export const DEFAULT_STATE = {
   version: 5,
@@ -380,6 +380,32 @@ function isStructuredAdvertisementHeader(line) {
   return /^[【\[]\d{2}[^】\]]+[】\]]/.test(String(line || "").trim());
 }
 
+export function expandCombinedShortNames(value = "") {
+  const text = String(value || "").trim().replace(/／/g, "/");
+  if (!text || !text.includes("/")) return text ? [text] : [];
+  const label = text.match(/(\([^()]*\)|（[^（）]*）)$/)?.[1] || "";
+  const core = label ? text.slice(0, -label.length) : text;
+  if (!core.includes("/")) return [text];
+  const parts = core.split("/").map((part) => part.trim()).filter(Boolean);
+  if (parts.length <= 1) return [text];
+  const first = parts[0];
+  const numberBase = first.match(/^(.*?)(\d{1,3})$/);
+  if (numberBase && /[\p{Script=Han}A-Z]/iu.test(numberBase[1]) && parts.slice(1).every((part) => /^\d{1,3}$/.test(part))) {
+    const width = numberBase[2].length;
+    return [first, ...parts.slice(1).map((part) => `${numberBase[1]}${part.padStart(width, "0")}`)]
+      .map((name) => name + label);
+  }
+  const letterBase = first.match(/^(.*?)([A-Z])$/i);
+  if (letterBase && /[\p{Script=Han}A-Z]/iu.test(letterBase[1]) && parts.slice(1).every((part) => /^[A-Z]$/i.test(part))) {
+    return [first, ...parts.slice(1).map((part) => `${letterBase[1]}${part.toUpperCase()}`)]
+      .map((name) => name + label);
+  }
+  if (parts.every((part) => /^\d{2}[\p{Script=Han}A-Z].*\d[A-Z]*$/iu.test(part))) {
+    return parts.map((name) => name + label);
+  }
+  return [text];
+}
+
 function collectShortNames(lines, headerIndex) {
   const names = lines
     .slice(0, headerIndex)
@@ -387,26 +413,32 @@ function collectShortNames(lines, headerIndex) {
     .map((line) => line.trim());
   const headerName = lines[headerIndex]?.match(/^(\S+)/)?.[1];
   if (headerName) names.push(headerName);
-  return [...new Set(names)];
+  return [...new Set(names.flatMap(expandCombinedShortNames))];
 }
 
 function combineShortNames(names) {
   if (!names.length) return "";
   if (names.length === 1) return names[0];
-  const first = names[0];
+  const parsed = names.map((value) => {
+    const label = value.match(/(\([^()]*\)|（[^（）]*）)$/)?.[1] || "";
+    return { core: label ? value.slice(0, -label.length) : value, label };
+  });
+  const sharedLabel = parsed.every((item) => item.label === parsed[0].label) ? parsed[0].label : "";
+  const cores = sharedLabel ? parsed.map((item) => item.core) : names;
+  const first = cores[0];
   const letterPair = first.match(/^(.*)([A-Z])$/i);
   if (letterPair) {
-    const suffixes = names.map((name) => name.match(new RegExp(`^${escapeRegExp(letterPair[1])}([A-Z])$`, "i"))?.[1]?.toUpperCase());
+    const suffixes = cores.map((name) => name.match(new RegExp(`^${escapeRegExp(letterPair[1])}([A-Z])$`, "i"))?.[1]?.toUpperCase());
     const baseCode = letterPair[2].toUpperCase().charCodeAt(0);
     if (suffixes.every((suffix, index) => suffix && suffix.charCodeAt(0) === baseCode + index)) {
-      return `${first}/${suffixes.slice(1).join("/")}`;
+      return `${first}/${suffixes.slice(1).join("/")}${sharedLabel}`;
     }
   }
   const firstNumber = first.match(/^(.*?)(\d+)$/);
   if (firstNumber) {
-    const suffixes = names.map((name) => name.match(new RegExp(`^${escapeRegExp(firstNumber[1])}(\\d+)$`))?.[1]);
+    const suffixes = cores.map((name) => name.match(new RegExp(`^${escapeRegExp(firstNumber[1])}(\\d+)$`))?.[1]);
     if (suffixes.every(Boolean)) {
-      return `${firstNumber[1]}${suffixes.join("/")}`;
+      return `${firstNumber[1]}${suffixes.join("/")}${sharedLabel}`;
     }
   }
   return names.join("/");
@@ -607,8 +639,8 @@ function parseStructuredProjectAdvertisement(lines, result) {
   const shortName = readStructuredField(lines, ["债券简称", "简称"])
     || parseBracketedShortName(lines[0]);
   if (shortName) {
-    result.shortName = shortName;
-    result.shortNames = [shortName];
+    result.shortNames = expandCombinedShortNames(shortName);
+    result.shortName = combineShortNames(result.shortNames) || shortName;
   }
 
   result.fullName = readStructuredField(lines, ["债券名称", "债券全称"]) || "";

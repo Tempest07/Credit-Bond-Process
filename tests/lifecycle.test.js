@@ -1578,3 +1578,16 @@ test("parseIssuanceAdvertisement resolves weekday compound 起息缴款 dates", 
   assert.equal(parsed.items[0].paymentDate, "2026-12-07");
   assert.equal(parsed.items[0].startDate, "2026-12-07");
 });
+
+test("createProjectRecord expands combined shortName into distinct tranche names", () => {
+  const record = createProjectRecord({
+    shortName: "26青城15/16",
+    shortNames: ["26青城15/16"],
+    durationText: "3+3+3/5+5Y",
+    durationParts: ["3+3+3Y", "5+5Y"],
+    inquiryRanges: [{ low: 1.3, high: 2.3 }],
+    venue: "上交所",
+  }, null, { opinion: "", suggestion: { trancheSuggestions: [] } });
+  assert.deepEqual(record.tranches.map((t) => t.shortName), ["26青城15", "26青城16"]);
+  assert.deepEqual(record.tranches.map((t) => t.durationText), ["3+3+3Y", "5+5Y"]);
+});

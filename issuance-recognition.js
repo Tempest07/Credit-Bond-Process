@@ -1,6 +1,6 @@
 // Shared by the API and browser: model output is untrusted until validated.
 import { paymentReceiptCodeIdentity as codeIdentity, samePaymentReceiptCode as sameCode,
-  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261208v5534';
+  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261208v5535';
 
 export const ISSUANCE_FIELDS = {
   securityCode: "债券代码", durationText: "期限", issueScale: "发行规模（亿元）",
@@ -10,6 +10,7 @@ export const ISSUANCE_FIELDS = {
 export const ISSUANCE_OUTCOMES = { issued: "正常发行", cancelled: "取消发行", reallocated: "全部回拨", unknown: "尚未确认发行结果" };
 
 const compact = (value) => String(value ?? "").normalize("NFKC").replace(/\s+/g, "");
+const compactWithNumberBreaks = (value) => compact(String(value ?? "").normalize("NFKC").replace(/(\d)\s+(?=\d)/g, "$1;"));
 const relativeDatePattern = "(?:今天|今日|明天|明日|次日|后天|后日|(?:(?:本|这|下)?周|星期)[一二三四五六日天])";
 const explicitDatePattern = "(?:(?:\\d{4})[年/.-])?\\d{1,2}[月/.-]\\d{1,2}日?";
 const combinedDatePattern = `${relativeDatePattern}(?:${explicitDatePattern}|\\(${explicitDatePattern}\\))`;
@@ -21,19 +22,65 @@ const stripBondLabelTags = (value) => value.replace(/[（(]([\p{Script=Han}·/+�
   TRANCHE_TAG_GUARD.test(inner) ? full : ""
 ));
 const nameKey = (value) => stripBondLabelTags(compact(value).toUpperCase());
+const separateCodeTokens = (value) => String(value ?? "")
+  .normalize("NFKC")
+  .replace(/\s+(?=(?:\d{6}|\d{9})(?:\s*\.\s*[A-Z]{2})?(?![A-Z\d]))/gi, ";")
+  .replace(/((?:^|[^A-Z\d])(?:\d{6}|\d{9})(?:\s*\.\s*[A-Z]{2})?)\s+(?!\s*\.\s*[A-Z]{2}(?![A-Z\d]))/gi, "$1;");
 const codeKey = (value) => compact(value).toUpperCase().replace(/\.(?:SH|SZ|IB)$/, "");
 const hasQuote = (text, quote) => Boolean(compact(quote)) && compact(text).includes(compact(quote));
 const escapePattern = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function mentionsTranche(text, tranche) {
-  return trancheNames(tranche).some(name => new RegExp(`${escapePattern(name)}(?![A-Z0-9])`).test(nameKey(text)))
-    || Boolean(tranche.securityCode && new RegExp(`(?<!\\d)${escapePattern(codeKey(tranche.securityCode))}(?!\\d)`).test(compact(text)));
+  const scoped = nameKey(separateCodeTokens(text));
+  return trancheNames(tranche).some(name => new RegExp(`${escapePattern(name)}(?![A-Z0-9])`).test(scoped))
+    || Boolean(tranche.securityCode && new RegExp(`(?<!\\d)${escapePattern(codeKey(tranche.securityCode))}(?!\\d)`).test(compact(separateCodeTokens(text)).toUpperCase()));
 }
 const trancheNames = tranche => [tranche.shortName, ...(tranche.noticeAliases || [])].map(nameKey).filter(Boolean);
+
+function expandCombinedShortNames(value = "") {
+  const text = String(value || "").trim().replace(/／/g, "/");
+  if (!text || !text.includes("/")) return text ? [text] : [];
+  const label = text.match(/(\([^()]*\)|（[^（）]*）)$/)?.[1] || "";
+  const core = label ? text.slice(0, -label.length) : text;
+  if (!core.includes("/")) return [text];
+  const parts = core.split("/").map((part) => part.trim()).filter(Boolean);
+  if (parts.length <= 1) return [text];
+  const first = parts[0];
+  const numberBase = first.match(/^(.*?)(\d{1,3})$/);
+  if (numberBase && /[\p{Script=Han}A-Z]/iu.test(numberBase[1]) && parts.slice(1).every((part) => /^\d{1,3}$/.test(part))) {
+    const width = numberBase[2].length;
+    return [first, ...parts.slice(1).map((part) => `${numberBase[1]}${part.padStart(width, "0")}`)]
+      .map((name) => name + label);
+  }
+  const letterBase = first.match(/^(.*?)([A-Z])$/i);
+  if (letterBase && /[\p{Script=Han}A-Z]/iu.test(letterBase[1]) && parts.slice(1).every((part) => /^[A-Z]$/i.test(part))) {
+    return [first, ...parts.slice(1).map((part) => `${letterBase[1]}${part.toUpperCase()}`)]
+      .map((name) => name + label);
+  }
+  if (parts.every((part) => /^\d{2}[\p{Script=Han}A-Z].*\d[A-Z]*$/iu.test(part))) {
+    return parts.map((name) => name + label);
+  }
+  return [text];
+}
+
+function normalizeCombinedRequestTranches(tranches = [], projectShortName = "") {
+  if (!Array.isArray(tranches) || tranches.length <= 1) return tranches;
+  const first = String(tranches[0]?.shortName || "").trim();
+  if (!first || !tranches.every((item) => nameKey(item?.shortName) === nameKey(first))) return tranches;
+  const candidates = [first, projectShortName].filter(Boolean);
+  for (const combined of candidates) {
+    const expanded = expandCombinedShortNames(combined);
+    if (expanded.length !== tranches.length || new Set(expanded.map(nameKey)).size !== tranches.length) continue;
+    if (nameKey(combined) === nameKey(first) || expanded.some((name) => nameKey(name) === nameKey(first))) {
+      return tranches.map((item, index) => ({ ...item, shortName: expanded[index] }));
+    }
+  }
+  return tranches;
+}
 
 // Only the selected project's public issuance identity is sent to the model.
 // Bids, approvals, valuations and existing investment results are not context.
 export function issuanceRecognitionContext(project) {
-  const context = { tranches: project.tranches || [] };
+  const context = { tranches: normalizeCombinedRequestTranches(project.tranches || [], project.shortName) };
   if (!['ABS', 'ABN'].includes(project.instrumentType) || !project.absInfo?.planName) return context;
   context.project = { instrumentType: project.instrumentType, planName: project.absInfo.planName };
   context.tranches = context.tranches.map(tranche => {
@@ -51,7 +98,8 @@ function hasValueQuote(text, raw) {
   if (new RegExp(`^${relativeDatePattern}$`).test(value)) return true;
   // A model cannot justify "1" using the token "1.99" (or "5亿" using "25亿").
   const escaped = escapePattern(value);
-  return new RegExp(`(?<![\\d.])${escaped}(?![\\d.])`).test(compact(text));
+  const pattern = new RegExp(`(?<![\\d.])${escaped}(?![\\d.])`);
+  return pattern.test(compact(text)) || pattern.test(compactWithNumberBreaks(text));
 }
 
 export function validateRecognitionRequest(input) {
@@ -64,25 +112,51 @@ export function validateRecognitionRequest(input) {
   const project = ['ABS', 'ABN'].includes(input.project?.instrumentType) && typeof input.project?.planName === 'string'
     && input.project.planName.trim() && input.project.planName.length <= 300
     ? { instrumentType: input.project.instrumentType, planName: input.project.planName.trim() } : null;
-  const tranches = input.tranches.map((item) => {
+  const rawTranches = input.tranches.map((item) => {
     if (!item || typeof item.id !== "string" || !item.id || item.id.length > 100
       || typeof item.shortName !== "string" || !item.shortName.trim() || item.shortName.length > 120) throw new Error("项目品种标识不完整。");
     return { id: item.id, shortName: item.shortName.trim(), securityCode: String(item.securityCode || "").slice(0, 30), durationText: String(item.durationText || "").slice(0, 60),
       ...(project ? { absClassName: String(item.absClassName || '').slice(0, 40),
         issueScale: typeof item.issueScale === 'number' && Number.isFinite(item.issueScale) && item.issueScale > 0 ? item.issueScale : null } : {}) };
   });
+  const tranches = normalizeCombinedRequestTranches(rawTranches);
   if (new Set(tranches.map((item) => item.id)).size !== tranches.length) throw new Error("项目品种标识重复。");
   return { text, noticeDate, tranches, ...(project ? { project } : {}) };
 }
 
+const isBondHeadingName = (value) => /[\p{Script=Han}A-Z].*\d[A-Z]*\d*(?:[（(][^）()]{1,12}[）)])?$/iu.test(nameKey(value));
+
+function headingCode(value) {
+  const cleaned = String(value || "").trim().replace(/^(?:(?:债券|证券)?代码|编码)[：:\s]*/, "");
+  const code = codeIdentity(cleaned);
+  return code && !code.invalid ? code : null;
+}
+
+function parseNoticeHeading(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  const paren = text.match(/^(.+?)[（(]([^（）()]+)[）)]$/);
+  if (paren) {
+    const code = headingCode(paren[2]);
+    if (code && isBondHeadingName(paren[1])) return { name: paren[1].trim(), code };
+  }
+  for (const separator of [/[,，/／]/, /\s+/]) {
+    const parts = text.split(separator).map((part) => part.trim()).filter(Boolean);
+    if (parts.length !== 2) continue;
+    const firstCode = headingCode(parts[0]);
+    if (firstCode && isBondHeadingName(parts[1])) return { name: parts[1], code: firstCode };
+    const secondCode = headingCode(parts[1]);
+    if (secondCode && isBondHeadingName(parts[0])) return { name: parts[0], code: secondCode };
+  }
+  return isBondHeadingName(text) ? { name: text, code: null } : null;
+}
+
 function noticeHeadings(text) {
   const headings = [];
-  for (const match of text.matchAll(/^[\t ]*【([^】\r\n]{2,120})】[\t ]*$/gm)) {
-    const parts = match[1].split(/[,，]/);
-    const code = parts.length === 2 ? codeIdentity(parts[0]) : null;
-    const name = (code?.market ? parts[1] : match[1]).trim();
-    if (/[\p{Script=Han}A-Z].*\d[A-Z]*\d*$/iu.test(compact(name))) {
-      headings.push({ name, code: code?.market ? code : null, index: match.index, end: match.index + match[0].length });
+  for (const match of text.matchAll(/^[\t ]*【([^】\r\n]{2,120})】/gm)) {
+    const parsed = parseNoticeHeading(match[1]);
+    if (parsed) {
+      headings.push({ ...parsed, index: match.index, end: match.index + match[0].length });
     }
   }
   return headings.map((heading, index) => ({ ...heading,
@@ -127,7 +201,7 @@ export function issuanceRecognitionCandidates(request) {
 }
 
 export function validateSemanticResult(request, result) {
-  request = withNoticeAliases(request);
+  request = withNoticeAliases({ ...request, tranches: normalizeCombinedRequestTranches(request.tranches) });
   const errors = [];
   const warnings = [];
   const items = [];
@@ -278,13 +352,13 @@ function trancheAlias(tranche, tranches) {
 
 function referencesTranche(text, tranche, tranches) {
   const alias = trancheAlias(tranche, tranches);
-  return mentionsTranche(text, tranche) || Boolean(alias && new RegExp(`(?<![A-Z0-9])${alias}(?![A-Z0-9])`).test(nameKey(text)));
+  return mentionsTranche(text, tranche) || Boolean(alias && new RegExp(`(?<![A-Z0-9])${alias}(?![A-Z0-9])`).test(nameKey(separateCodeTokens(text))));
 }
 
 function otherBondNames(text, tranches) {
   // Keep the boundary after a quoted multiple: "1.45倍\n两个品种统一于11月30日"
   // must not turn the fractional digits and the next line into a bond name.
-  const value = nameKey(String(text).replace(/(\d+\.\d+倍)[\t ]*(?=\r?\n)/g, '$1;'));
+  const value = nameKey(separateCodeTokens(String(text).replace(/(\d+\.\d+倍)[\t ]*(?=\r?\n)/g, '$1;')));
   const patterns = [/(?<!\d)\d{2}[\p{Script=Han}A-Z·]{1,32}?(?:ABCP|SCP|MTN|PPN|ABN|CP|GN|CD)\d{1,5}[A-Z]*(?![A-Z\d])/gu,
     /(?<!\d)\d{2}[\p{Script=Han}·]{2,24}[A-Z]?\d{1,4}[A-Z]*(?![A-Z\d])/gu];
   return patterns.some(pattern => [...value.matchAll(pattern)].some(match =>
@@ -329,7 +403,7 @@ function evidenceContexts(text, quote) {
   return contexts;
 }
 
-const noticeScope = text => nameKey(String(text).replace(/[\r\n]+/g, ';'));
+const noticeScope = text => nameKey(separateCodeTokens(text).replace(/[\r\n]+/g, ';'));
 function noticeOwners(context, tranches) {
   const scope = noticeScope(context), headingOwners = [];
   const owners = tranches.flatMap(tranche => {
@@ -416,7 +490,7 @@ function commonPaymentFooter({ text, tranches, noticeDate }, field = 'paymentDat
   const headingNames = headings.map(heading => nameKey(heading.name));
   const headingAliases = headingNames.map(name => absSlot(name)?.[3] || name.match(/([A-Z])$/)?.[1]).filter(Boolean);
   const hasNoticeOwner = context => [...headingNames, ...headingAliases].some(name =>
-    new RegExp(`(?<![A-Z0-9])${escapePattern(name)}(?![A-Z0-9])`).test(nameKey(context)));
+    new RegExp(`(?<![A-Z0-9])${escapePattern(name)}(?![A-Z0-9])`).test(nameKey(separateCodeTokens(context))));
   let lastIdentityEnd = 0;
   for (const tranche of tranches) {
     const named = trancheNames(tranche).flatMap(name => [...notice.matchAll(new RegExp(`${escapePattern(name)}(?![A-Z0-9])`, "g"))]);
@@ -530,10 +604,14 @@ function explicitPaymentDateFromEvidence(sources, noticeDate, { includeAbsolute 
 function validateEvidenceUnit(field, raw, evidence) {
   if (!["couponRate", "fullMarketMultiple", "marginalMultiple"].includes(field)) return;
   const value = compact(raw);
-  const quote = compact(evidence);
-  const adjacent = [...quote.matchAll(new RegExp(`(?<![\\d.])${escapePattern(value)}(?![\\d.])(%|倍|亿元?|万元?|元)`, "g"))].map((match) => match[1]);
+  const rawCompact = compact(evidence);
+  const pattern = new RegExp(`(?<![\\d.])${escapePattern(value)}(?![\\d.])(%|倍|亿元?|万元?|元)`, "g");
+  const adjacent = [...new Set([
+    ...[...rawCompact.matchAll(pattern)].map((match) => match[1]),
+    ...[...compactWithNumberBreaks(evidence).matchAll(pattern)].map((match) => match[1]),
+  ])];
   if (field === "couponRate" && adjacent.some((unit) => unit !== "%")) throw new Error("原文对应值是倍数或金额，不能作为票息。");
-  if (field !== "couponRate" && (adjacent.some((unit) => unit !== "倍") || quote.includes(`百分之${value}`))) throw new Error("原文对应值是利率或金额，不能作为认购倍数。");
+  if (field !== "couponRate" && (adjacent.some((unit) => unit !== "倍") || rawCompact.includes(`百分之${value}`))) throw new Error("原文对应值是利率或金额，不能作为认购倍数。");
 }
 
 function normalizeExtractedValue(field, raw, noticeDate) {

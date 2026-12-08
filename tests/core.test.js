@@ -17,6 +17,7 @@ import {
   determineApprover,
   durationParts,
   durationToDays,
+  expandCombinedShortNames,
   findIssuer,
   floorInvestmentAmount,
   generateOpinion,
@@ -975,4 +976,23 @@ test("parses perpetual bond tenors (3+NY, 5+N年, dual 3+NY/5+NY) and calculates
   }, issuer);
   assert.equal(suggestion.suggestedRatio, 25);
   assert.equal(suggestion.investmentAmount, 2.5);
+});
+
+test("expands combined slash short names when parsing project briefs without splitting non-bond slashes", () => {
+  assert.deepEqual(expandCombinedShortNames("26青城15/16"), ["26青城15", "26青城16"]);
+  assert.deepEqual(expandCombinedShortNames("26青岛国信MTN010A/B"), ["26青岛国信MTN010A", "26青岛国信MTN010B"]);
+  assert.deepEqual(expandCombinedShortNames("26越秀租赁MTN001A/B(绿色)"), ["26越秀租赁MTN001A(绿色)", "26越秀租赁MTN001B(绿色)"]);
+  assert.deepEqual(expandCombinedShortNames("26广越07/08/09/10"), ["26广越07", "26广越08", "26广越09", "26广越10"]);
+  assert.deepEqual(expandCombinedShortNames("26广城04"), ["26广城04"]);
+  assert.deepEqual(expandCombinedShortNames("3+3+3/5+5Y"), ["3+3+3/5+5Y"]);
+  assert.deepEqual(expandCombinedShortNames("12/10"), ["12/10"]);
+  assert.deepEqual(expandCombinedShortNames("26测试01(绿/碳)"), ["26测试01(绿/碳)"]);
+
+  const parsed = parseProjectBrief(`26青城15/16 非我行主承 青岛分行
+3+3+3/5+5Y 规模19.4亿 AAA(联合资信)/隐含AA+
+询价区间1.3-2.3 上交所 中信证券股份有限公司,长江证券股份有限公司
+26青城15/16 市场估值约1.88/2.07`);
+  assert.equal(parsed.shortName, "26青城15/16");
+  assert.deepEqual(parsed.shortNames, ["26青城15", "26青城16"]);
+  assert.deepEqual(parsed.durationParts, ["3+3+3Y", "5+5Y"]);
 });

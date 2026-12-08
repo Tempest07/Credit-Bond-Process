@@ -1,4 +1,4 @@
-import { projectOfrCandidates, ofrYieldFromValuation } from './project-ofr.js?v=20261208v5534';
+import { projectOfrCandidates, ofrYieldFromValuation } from './project-ofr.js?v=20261208v5535';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, x => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const keyOf = (projectId, trancheId) => JSON.stringify([projectId, trancheId]);

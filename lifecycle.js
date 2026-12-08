@@ -1,11 +1,12 @@
 import {
   compactSelectedAbsShortNames,
+  expandCombinedShortNames,
   floorInvestmentAmount,
   normalizeGuaranteeInfo,
   normalizeRatingAgency,
   parseUnderwriterNames,
-} from "./core.js?v=20261208v5534";
-import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261208v5534";
+} from "./core.js?v=20261208v5535";
+import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261208v5535";
 
 const PROJECT_STATUSES = new Set([
   "未投标",
@@ -637,8 +638,14 @@ function applyParsedIssuanceResult(project, parsed, advertisement, referenceDate
     const allocationNote = matched
       ? (match.allocationNote || (/全部回拨|^取消发行(?:[：:]|$)/.test(tranche.allocationNote) ? "" : tranche.allocationNote))
       : tranche.allocationNote;
+    const resolvedShortName = strict && match.shortName && (
+      expandCombinedShortNames(tranche.shortName).some((name) => name.toUpperCase() === match.shortName.toUpperCase())
+      || (expandCombinedShortNames(next.shortName).length === next.tranches.length
+        && next.tranches.every((item) => item.shortName === next.tranches[0]?.shortName))
+    ) ? match.shortName : tranche.shortName;
     const awarded = applyAutoAward(normalizeTranche({
       ...tranche,
+      shortName: resolvedShortName,
       securityCode: match.securityCode || tranche.securityCode,
       durationText: match.durationText || tranche.durationText,
       issueScale: fullyReallocated ? null : match.issueScale ?? tranche.issueScale,
@@ -862,7 +869,14 @@ function buildTranches(project) {
       }));
     }
   }
-  const names = project.shortNames?.length ? project.shortNames : [project.shortName];
+  const rawNames = project.shortNames?.length ? project.shortNames : [project.shortName];
+  const expandedNames = rawNames.flatMap((name) => expandCombinedShortNames(name)).filter(Boolean);
+  const fallbackCombined = expandCombinedShortNames(project.shortName);
+  const names = expandedNames.length > 1
+    ? expandedNames
+    : fallbackCombined.length > 1
+      ? fallbackCombined
+      : rawNames;
   const durations = project.durationParts?.length ? project.durationParts : [project.durationText];
   const ranges = project.inquiryRanges?.length
     ? project.inquiryRanges
