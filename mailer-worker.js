@@ -123,18 +123,20 @@ export async function sendTodayReport(env, options = {}) {
     date: report.date,
     subject: report.subject,
     projectCount: report.projects.length,
+    ...(report.stateRevision != null ? { stateRevision: report.stateRevision } : {}),
     resendId: sent.id || "",
     sentAt,
   };
 }
 
 export async function buildReportFromDb(env, options = {}) {
-  const state = await loadState(env.DB);
-  return buildTodayMail(state, {
+  const { data: state, revision } = await loadStateWithMeta(env.DB);
+  const report = buildTodayMail(state, {
     date: normalizeDate(options.date) || localDate(options.now || new Date(), env.TIME_ZONE || DEFAULT_TIME_ZONE),
     timeZone: env.TIME_ZONE || DEFAULT_TIME_ZONE,
     now: options.now || new Date(),
   });
+  return revision === null ? report : { ...report, stateRevision: revision };
 }
 
 export async function sendSecondaryLedgerReport(env, options = {}) {
@@ -181,12 +183,13 @@ export async function sendSecondaryLedgerReport(env, options = {}) {
 }
 
 export async function buildSecondaryLedgerReportFromDb(env, options = {}) {
-  const state = await loadState(env.DB);
-  return buildSecondaryLedgerMail(state, {
+  const { data: state, revision } = await loadStateWithMeta(env.DB);
+  const report = buildSecondaryLedgerMail(state, {
     date: normalizeDate(options.date) || localDate(options.now || new Date(), env.TIME_ZONE || DEFAULT_TIME_ZONE),
     timeZone: env.TIME_ZONE || DEFAULT_TIME_ZONE,
     now: options.now || new Date(),
   });
+  return revision === null ? report : { ...report, stateRevision: revision };
 }
 
 export function buildTodayMail(state, options = {}) {
@@ -384,7 +387,7 @@ function formatOpinion(project) {
   return String(project.opinion || "").trim() || "【暂无流程意见】";
 }
 
-async function loadState(db) {
+async function loadStateWithMeta(db) {
   if (!db) throw new Error("D1 binding DB 尚未配置");
   let userRow;
   try {
@@ -392,9 +395,21 @@ async function loadState(db) {
   } catch (error) {
     if (!/no such table:\s*user_app_state\b/i.test(String(error?.message || error))) throw error;
   }
-  if (userRow) return userRow.data;
+  if (userRow) {
+    const revision = userRow.revision !== undefined && userRow.revision !== null && Number.isInteger(Number(userRow.revision))
+      ? Number(userRow.revision)
+      : null;
+    return { data: userRow.data, revision };
+  }
   const row = await readStoredStateRow(db, "legacy", []);
-  return row ? row.data : { version: 2, issuers: [], projects: [], updatedAt: null };
+  return {
+    data: row ? row.data : { version: 2, issuers: [], projects: [], updatedAt: null },
+    revision: null,
+  };
+}
+
+async function loadState(db) {
+  return (await loadStateWithMeta(db)).data;
 }
 
 async function sendWithResend(env, report) {

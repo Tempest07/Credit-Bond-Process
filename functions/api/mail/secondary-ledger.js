@@ -20,7 +20,7 @@ export async function onRequestPost(context) {
   try {
     const upstream = await fetch(target.toString(), {
       method: "POST",
-      headers: { Authorization: `Bearer ${password}` },
+      headers: { Authorization: `Bearer ${password}`, "Cache-Control": "no-cache" },
       redirect: "manual",
       signal: AbortSignal.timeout(15000),
     });

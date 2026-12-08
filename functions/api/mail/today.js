@@ -34,7 +34,7 @@ async function proxyMailer(context, action) {
   try {
     const upstream = await fetch(target.toString(), {
       method: isSend ? "POST" : "GET",
-      headers: { Authorization: `Bearer ${password}` },
+      headers: { Authorization: `Bearer ${password}`, "Cache-Control": "no-cache" },
       redirect: "manual",
       signal: AbortSignal.timeout(15000),
     });

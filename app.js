@@ -1,24 +1,24 @@
-import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261206v5533';
-import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261206v5533';
-import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261206v5533';
-import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261206v5533';
-import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261206v5533';
-import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261206v5533';
-import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261206v5533';
-import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261206v5533';
-import { normalizeLookupPayload } from './bond-identity.js?v=20261206v5533';
-import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261206v5533';
-import { createProjectTargetNotes } from './project-target-note.js?v=20261206v5533';
-import { createProjectOfrActions } from './project-ofr-ui.js?v=20261206v5533';
-import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261206v5533';
-import { projectIntakeCutoff } from './project-intake-ai.js?v=20261206v5533';
-import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261206v5533';
-import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261206v5533';
-import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261206v5533';
-import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261206v5533';
-import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261206v5533';
-import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261206v5533';
-import { initDataSourceControl } from './data-source-control.js?v=20261206v5533';
+import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261208v5534';
+import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261208v5534';
+import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261208v5534';
+import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261208v5534';
+import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261208v5534';
+import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261208v5534';
+import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261208v5534';
+import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261208v5534';
+import { normalizeLookupPayload } from './bond-identity.js?v=20261208v5534';
+import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261208v5534';
+import { createProjectTargetNotes } from './project-target-note.js?v=20261208v5534';
+import { createProjectOfrActions } from './project-ofr-ui.js?v=20261208v5534';
+import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261208v5534';
+import { projectIntakeCutoff } from './project-intake-ai.js?v=20261208v5534';
+import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261208v5534';
+import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261208v5534';
+import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261208v5534';
+import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261208v5534';
+import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261208v5534';
+import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261208v5534';
+import { initDataSourceControl } from './data-source-control.js?v=20261208v5534';
 import {
   ABS_CREDIT_CODE,
   ABS_CREDIT_SCOPE_PROJECT,
@@ -56,7 +56,7 @@ import {
   linkAbsCreditApprovalToProject,
   upsertAbsCreditApproval,
   upsertIssuer,
-} from "./core.js?v=20261206v5533";
+} from "./core.js?v=20261208v5534";
 import {
   FTP_TENORS,
   PROJECT_STATUS_OPTIONS,
@@ -86,15 +86,15 @@ import {
   trancheNeedsPayment,
   updateProjectCutoff,
   upsertProject,
-} from "./lifecycle.js?v=20261206v5533";
-import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261206v5533";
-import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261206v5533";
+} from "./lifecycle.js?v=20261208v5534";
+import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261208v5534";
+import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261208v5534";
 import {
   deriveIssuerAlias,
   extractIssuerLegalName,
   parseCreditText,
   parseHistoryText,
-} from "./history-parser.js?v=20261206v5533";
+} from "./history-parser.js?v=20261208v5534";
 import {
   buildProtocolTransferLedgerRows,
   excelDateSerialFromLocalDate,
@@ -111,23 +111,23 @@ import {
   removeProtocolTransfer,
   setProtocolTransferStep,
   upsertProtocolTransfer,
-} from "./protocol-transfer.js?v=20261206v5533";
+} from "./protocol-transfer.js?v=20261208v5534";
 import {
   BUILTIN_PROTOCOL_TRANSFER_TEMPLATES,
   matchProtocolTransferTemplate,
   protocolTransferTemplateById,
-} from "./protocol-transfer-templates.js?v=20261206v5533";
+} from "./protocol-transfer-templates.js?v=20261208v5534";
 import {
   extractProtocolTransferTemplateMetadata,
   patchProtocolTransferDocumentXml,
   protocolTransferApplicationFilename,
   validateProtocolTransferApplication,
-} from "./protocol-transfer-docx.js?v=20261206v5533";
+} from "./protocol-transfer-docx.js?v=20261208v5534";
 import {
   buildUnifiedReminders,
   markDailyMailSent,
   normalizeReminderState,
-} from "./reminders.js?v=20261206v5533";
+} from "./reminders.js?v=20261208v5534";
 import {
   applySecondaryPendingDraftRows,
   applyCodeMappingText,
@@ -155,11 +155,11 @@ import {
   upsertInventoryPositions,
   upsertSecondaryOrders,
   upsertSecondaryTrades,
-} from "./secondary-inventory.js?v=20261206v5533";
+} from "./secondary-inventory.js?v=20261208v5534";
 import {
   TRADE_RECORD_COLUMNS,
   TRADE_RECORD_FORMULA_COLUMNS,
-} from "./trade-record-converter.js?v=20261206v5533";
+} from "./trade-record-converter.js?v=20261208v5534";
 import {
   cloneTradeRecordDraftRows,
   createTradeRecordDraftRows,
@@ -170,16 +170,16 @@ import {
   tradeRecordDmRequestRows,
   updateTradeRecordDraftCell,
   validateTradeRecordDraftRows,
-} from "./trade-record-grid.js?v=20261206v5533";
+} from "./trade-record-grid.js?v=20261208v5534";
 import {
   applyTradeRecordRowsToState,
   buildTradeRecordRows,
   buildTradeRecordTableText,
-} from "./trade-record-ledger.js?v=20261206v5533";
-import { initializeDatePickers } from "./date-picker.js?v=20261206v5533";
-import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261206v5533";
-import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261206v5533";
-import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261206v5533";
+} from "./trade-record-ledger.js?v=20261208v5534";
+import { initializeDatePickers } from "./date-picker.js?v=20261208v5534";
+import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261208v5534";
+import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261208v5534";
+import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261208v5534";
 import {
   PROJECT_SCREENSHOT_BRANCHES,
   cleanProjectScreenshotBondFullName,
@@ -188,35 +188,35 @@ import {
   mergeProjectScreenshotOcrPasses,
   parseProjectScreenshotOcrText,
   selectReliableProjectScreenshotSuggestion,
-} from "./project-screenshot-ocr.js?v=20261206v5533";
+} from "./project-screenshot-ocr.js?v=20261208v5534";
 import {
   buildProjectScreenshotAnalysisTiles,
   detectProjectScreenshotKeyColumns,
   projectScreenshotLineCoverageMatches,
-} from "./project-screenshot-layout.js?v=20261206v5533";
+} from "./project-screenshot-layout.js?v=20261208v5534";
 import {
   inspectProjectScreenshotImageHeader,
   projectScreenshotCompositeBackground,
   projectScreenshotResizeDimensions,
   projectScreenshotResizeRetainsReadableWidth,
-} from "./project-screenshot-image.js?v=20261206v5533";
+} from "./project-screenshot-image.js?v=20261208v5534";
 import {
   applyPaymentReceiptArchiveMutation,
   applyPaymentReceiptCoverageMutation,
   buildPaymentReceiptOriginalFileTree,
   buildPaymentReceiptCoverage,
   normalizePaymentReceiptPageGroups,
-} from "./payment-receipts.js?v=20261206v5533";
+} from "./payment-receipts.js?v=20261208v5534";
 import {
   buildIssuerSearchIndex,
   searchIssuerIndex,
-} from "./issuer-search.js?v=20261206v5533";
+} from "./issuer-search.js?v=20261208v5534";
 import {
   formatStateChangeSummary,
   statePayloadEquals,
-} from "./state-history.js?v=20261206v5533";
-import { initializeBondList } from "./bond-list-editor.js?v=20261206v5533";
-import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261206v5533";
+} from "./state-history.js?v=20261208v5534";
+import { initializeBondList } from "./bond-list-editor.js?v=20261208v5534";
+import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261208v5534";
 
 const LOCAL_BETA = readLocalBetaPolicy(location.hostname, window.__BOND_LOCAL_BETA__);
 const LOCAL_KEY = "credit-bond-process-state-v1";
@@ -8555,25 +8555,84 @@ function formatPolicyCurveQueryTime(value = "") {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
+async function ensureCloudStateSyncedForMail({ source = "autosave" } = {}) {
+  if (flushProjectDraftToLocal() === false) {
+    return { ok: false, reason: "draft", error: "当前项目备注尚未保存，请先保存后再操作邮件。" };
+  }
+  if (syncConflictActive) {
+    return { ok: false, reason: "conflict", error: "检测到云端版本冲突，请先在“版本历史”处理冲突后再操作邮件。" };
+  }
+  for (let pass = 0; pass < 5; pass += 1) {
+    const pendingQueue = cloudSaveQueue;
+    await pendingQueue.catch(() => false);
+    if (flushProjectDraftToLocal() === false) {
+      return { ok: false, reason: "draft", error: "当前项目备注尚未保存，请先保存后再操作邮件。" };
+    }
+    if (syncConflictActive) {
+      return { ok: false, reason: "conflict", error: "检测到云端版本冲突，请先在“版本历史”处理冲突后再操作邮件。" };
+    }
+    if (cloudSaveQueue !== pendingQueue) continue;
+    if (!localStateDirty && !saveCloudState._pending) {
+      if (!cloudAvailable) {
+        return { ok: false, reason: "disconnected", error: "云端 D1 尚未连接，请先完成连接后再预览或发送邮件。" };
+      }
+      return { ok: true, revision: cloudRevision };
+    }
+    const saved = await saveCloudState({ source, markChange: false });
+    if (!saved || syncConflictActive) {
+      return {
+        ok: false,
+        reason: syncConflictActive ? "conflict" : "sync_failed",
+        error: syncConflictActive
+          ? "检测到云端版本冲突，请先在“版本历史”处理冲突后再操作邮件。"
+          : "最新项目修改尚未同步到云端 D1，请先完成同步后再预览或发送邮件。",
+      };
+    }
+  }
+  if (localStateDirty || !cloudAvailable || syncConflictActive || saveCloudState._pending) {
+    return { ok: false, reason: "sync_failed", error: "本地仍有持续修改尚未完成 D1 同步，请稍候片刻再重试。" };
+  }
+  return { ok: true, revision: cloudRevision };
+}
+
 async function callMailer(action) {
   if (!getCurrentUser() && !isLocalApiMode()) {
     showMailOutput("请先登录", "warning", "请先通过 tempest07.com 统一登录后再预览或发送邮件。");
     redirectToGatewayLogin();
     return;
   }
+  if (callMailer._inFlight) return;
 
   const isSend = action === "send";
-  const button = isSend ? $("#sendMailButton") : $("#previewMailButton");
-  button.disabled = true;
+  const previewButton = $("#previewMailButton");
+  const sendButton = $("#sendMailButton");
+  callMailer._inFlight = true;
+  if (previewButton) previewButton.disabled = true;
+  if (sendButton) sendButton.disabled = true;
+  const needsSync = Boolean(projectAutoSaveTimer) || localStateDirty || !cloudAvailable || Boolean(saveCloudState._pending);
   showMailOutput(
-    isSend ? "正在发送" : "正在生成预览",
+    needsSync ? (isSend ? "正在同步并发送" : "正在同步最新项目") : (isSend ? "正在发送" : "正在生成预览"),
     "loading",
-    isSend ? "正在发送今日流程邮件..." : "正在生成今日邮件预览...",
+    needsSync
+      ? (isSend ? "正在等待最新项目同步至云端 D1，同步完成后自动发送今日流程邮件..." : "正在等待最新项目同步至云端 D1，同步完成后自动生成今日邮件预览...")
+      : (isSend ? "正在发送今日流程邮件..." : "正在生成今日邮件预览..."),
   );
   try {
+    const synced = await ensureCloudStateSyncedForMail();
+    if (!synced.ok) {
+      showMailOutput(isSend ? "发送已暂停" : "预览暂不可用", "warning", synced.error);
+      showToast(synced.error);
+      return;
+    }
+    showMailOutput(
+      isSend ? "正在发送" : "正在生成预览",
+      "loading",
+      isSend ? "正在发送今日流程邮件..." : "正在生成今日邮件预览...",
+    );
     const params = new URLSearchParams({ action: isSend ? "send" : "preview" });
     const response = await fetch(`${MAILER_URL}?${params.toString()}`, {
       method: isSend ? "POST" : "GET",
+      cache: "no-store",
       credentials: "same-origin",
       headers: authHeaders(),
     });
@@ -8615,7 +8674,9 @@ async function callMailer(action) {
     }, null, 2));
     showToast("邮件服务暂时无法访问。");
   } finally {
-    button.disabled = false;
+    callMailer._inFlight = false;
+    if (previewButton) previewButton.disabled = false;
+    if (sendButton) sendButton.disabled = false;
   }
 }
 
@@ -10785,12 +10846,25 @@ async function callSecondaryLedgerMailer(action) {
   }
 
   const button = $("#secondaryLedgerSendButton");
-  button.disabled = true;
-  showSecondaryLedgerOutput("正在发送", "loading", "正在发送二级成交台账邮件...");
+  if (button) button.disabled = true;
+  const needsSync = Boolean(projectAutoSaveTimer) || localStateDirty || !cloudAvailable || Boolean(saveCloudState._pending);
+  showSecondaryLedgerOutput(
+    needsSync ? "正在同步并发送" : "正在发送",
+    "loading",
+    needsSync ? "正在等待最新台账同步至云端 D1，同步完成后自动发送二级成交台账邮件..." : "正在发送二级成交台账邮件...",
+  );
   try {
+    const synced = await ensureCloudStateSyncedForMail();
+    if (!synced.ok) {
+      showSecondaryLedgerOutput("台账尚未同步", "warning", synced.error);
+      showToast(synced.error);
+      return;
+    }
+    showSecondaryLedgerOutput("正在发送", "loading", "正在发送二级成交台账邮件...");
     const query = new URLSearchParams({ date });
     const response = await fetch(`${SECONDARY_MAILER_URL}?${query.toString()}`, {
       method: "POST",
+      cache: "no-store",
       credentials: "same-origin",
       headers: authHeaders(),
     });
@@ -10831,7 +10905,7 @@ async function callSecondaryLedgerMailer(action) {
     }, null, 2));
     showToast("邮件服务暂时无法访问。");
   } finally {
-    button.disabled = false;
+    if (button) button.disabled = false;
   }
 }
 
@@ -15276,11 +15350,24 @@ function saveCloudState({ source = "autosave", markChange = true } = {}) {
   if (syncConflictActive) return Promise.resolve(false);
   if (markChange) markLocalStateDirty();
   persistLocal();
-  const snapshot = structuredClone(state);
-  const generation = localChangeGeneration;
+  const existing = saveCloudState._pending;
+  const mergedSource = source === "autosave" && existing?.source && existing.source !== "autosave"
+    ? existing.source
+    : source;
+  saveCloudState._pending = {
+    snapshot: structuredClone(state),
+    generation: localChangeGeneration,
+    source: mergedSource,
+  };
+  if (existing) return cloudSaveQueue;
   cloudSaveQueue = cloudSaveQueue
     .catch(() => false)
-    .then(() => syncConflictActive ? false : saveCloudStateSnapshot(snapshot, { generation, source }));
+    .then(() => {
+      const next = saveCloudState._pending;
+      saveCloudState._pending = null;
+      if (!next || syncConflictActive) return false;
+      return saveCloudStateSnapshot(next.snapshot, { generation: next.generation, source: next.source });
+    });
   return cloudSaveQueue;
 }
 

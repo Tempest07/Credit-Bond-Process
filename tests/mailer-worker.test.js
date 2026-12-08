@@ -15,13 +15,17 @@ import mailerWorker, {
 
 const today = "2026-06-11";
 
-test("mailer reads the current per-user state before the legacy state", async () => {
+test("mailer reads the current per-user state before the legacy state and exposes stateRevision", async () => {
   const queries = [];
   const report = await buildReportFromDb({ DB: reportStateDb({
-    user: { data: JSON.stringify({ projects: [{ shortName: "当前项目", status: "未投标", cutoffAt: `${today}T18:00` }] }) },
+    user: {
+      data: JSON.stringify({ projects: [{ shortName: "当前项目", status: "未投标", cutoffAt: `${today}T18:00` }] }),
+      revision: 42,
+    },
     legacy: { data: JSON.stringify({ projects: [{ shortName: "旧项目", status: "未投标", cutoffAt: `${today}T18:00` }] }) },
   }, queries) }, { date: today });
   assert.deepEqual(report.projects.map((project) => project.shortName), ["当前项目"]);
+  assert.equal(report.stateRevision, 42);
   assert.equal(queries.some((sql) => /FROM app_state\b/i.test(sql)), false);
 });
 
@@ -232,9 +236,11 @@ test("returns a readable JSON error when sending is misconfigured", async () => 
 test("mail proxy authenticates the page session and forwards the mailer password", async () => {
   const originalFetch = globalThis.fetch;
   let forwardedAuthorization = "";
+  let forwardedCacheControl = "";
   globalThis.fetch = async (url, init) => {
     assert.equal(String(url), "https://credit-bond-mailer.weiqian-yu.workers.dev/preview-today");
     forwardedAuthorization = init.headers.Authorization;
+    forwardedCacheControl = init.headers["Cache-Control"];
     return new Response(JSON.stringify({ ok: true, text: "preview" }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -253,6 +259,7 @@ test("mail proxy authenticates the page session and forwards the mailer password
     assert.equal(response.status, 200);
     assert.equal(body.text, "preview");
     assert.equal(forwardedAuthorization, "Bearer mailer-password");
+    assert.equal(forwardedCacheControl, "no-cache");
   } finally {
     globalThis.fetch = originalFetch;
   }
