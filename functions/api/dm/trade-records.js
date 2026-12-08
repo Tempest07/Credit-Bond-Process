@@ -14,12 +14,22 @@ import { isProtectedMutationAllowed } from "../_same-origin.js";
 import { withDataSources } from '../qb/fallback.js';
 import { fieldProvider } from '../qb/provenance.js';
 import { qbRateLimitResponse } from '../qb/errors.js';
+import {
+  VALUATION_BATCH_SIZE,
+  VALUATION_DATA_PATH,
+  VALUATION_SOURCE_CHINABOND,
+  VALUATION_YIELD_FIELDS,
+  chunkIds,
+  isDedicatedValuationRow,
+  reliabilityRank,
+  rowValuationSource,
+  rowValuationType,
+  tagValuationRows,
+} from "./_valuation-data.js";
 
 const BASIC_INFO_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/info";
-const MARKET_DATA_DATE_PATH = "/dm-quant-func-service/api/v1/bond/market-data/date";
 const MAX_ROWS = 80;
 const BASIC_INFO_BATCH_SIZE = 200;
-const MARKET_DATA_BATCH_SIZE = 5;
 const MARKET_DATA_LOOKBACK_DAYS = 7;
 const DATA_SOURCE_LIST = [1, 3, 4, 7];
 const BASIC_INFO_FIELDS = [
@@ -30,15 +40,6 @@ const BASIC_INFO_FIELDS = [
   "nextOptionDate",
   "bondMatu",
   "specialItem",
-];
-const MARKET_DATA_FIELDS = [
-  "securityId",
-  "secShortName",
-  "issueDate",
-  "dataSource",
-  "cbReliability",
-  "cbYtm",
-  "cbYte",
 ];
 
 export async function onRequestPost(context) {
@@ -74,7 +75,7 @@ export async function onRequestPost(context) {
       formulaMapping: {
         shortName: "bond/basic-info/info.secShortName",
         bondType: "bond/basic-info/info.bondTypeDesc",
-        valuationYield: "bond/market-data/date.cbYte/cbYtm（按中债推荐口径）",
+        valuationYield: "bond/valuation/data.valuationYield（中债行权/到期推荐口径）",
       },
       rows: results,
       queriedAt: new Date().toISOString(),
@@ -119,17 +120,15 @@ async function lookupMarketData(dm, requestRows) {
     groups.get(row.requestedDate).add(row.securityId);
   }
   for (const [requestedDate, ids] of groups) {
-    const securityIds = [...ids];
-    for (let index = 0; index < securityIds.length; index += MARKET_DATA_BATCH_SIZE) {
-      const securityIdList = securityIds.slice(index, index + MARKET_DATA_BATCH_SIZE);
-      const raw = await dm.post(MARKET_DATA_DATE_PATH, {
+    for (const securityIdList of chunkIds([...ids], VALUATION_BATCH_SIZE)) {
+      const raw = await dm.post(VALUATION_DATA_PATH, {
         securityIdList,
-        dataSourceList: DATA_SOURCE_LIST,
+        valuationSource: VALUATION_SOURCE_CHINABOND,
         startDate: offsetIsoDate(requestedDate, -MARKET_DATA_LOOKBACK_DAYS),
         endDate: requestedDate,
-        fieldNames: MARKET_DATA_FIELDS,
+        fieldNames: VALUATION_YIELD_FIELDS,
       });
-      rows.push(...rowsFromDm(raw));
+      rows.push(...tagValuationRows(rowsFromDm(raw), VALUATION_SOURCE_CHINABOND));
     }
   }
   return rows;
@@ -151,7 +150,7 @@ function buildResult(requestRow, basicRow, marketRows) {
   const fieldSources = {
     shortName: fieldProvider(basicRow, ['secShortName', 'sec_short_name']),
     bondType: fieldProvider(basicRow, ['bondTypeDesc', 'bond_type_desc']),
-    valuationYield: fieldProvider(valuation?.row, [valuation?.field, valuation?.field === 'cbYte' ? 'cb_yte' : 'cb_ytm']),
+    valuationYield: fieldProvider(valuation?.row, valuation?.provenanceFields || [valuation?.field, valuation?.field === 'cbYte' ? 'cb_yte' : 'cb_ytm']),
   };
   const providers = new Set([...(shortName ? [fieldSources.shortName] : []), ...(bondType ? [fieldSources.bondType] : []), ...(valuation ? [fieldSources.valuationYield] : [])]);
   const qb = providers.has('QB') || providers.has('DM+QB');
@@ -177,9 +176,47 @@ function buildResult(requestRow, basicRow, marketRows) {
 }
 
 function pickChinaBondValuation(rows, securityId, requestedDate, preferExercise = false) {
+  const explicitBasisDates = new Set();
+  for (const row of rows) {
+    const rowSecurityId = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
+    if (rowSecurityId !== securityId || !isDedicatedValuationRow(row) || rowValuationSource(row) !== VALUATION_SOURCE_CHINABOND) continue;
+    const date = pickFirstDateString(row, ["valuation_date", "valuationDate"]);
+    const type = rowValuationType(row);
+    if (date && (type === "exercise" || type === "maturity")) explicitBasisDates.add(date);
+  }
   return rows
     .map((row) => {
       const rowSecurityId = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
+      if (isDedicatedValuationRow(row)) {
+        if (rowSecurityId !== securityId || rowValuationSource(row) !== VALUATION_SOURCE_CHINABOND) return null;
+        const date = pickFirstDateString(row, ["valuation_date", "valuationDate"]);
+        const type = rowValuationType(row);
+        if (type === "unknown") return null;
+        let useExercise;
+        let basisFallback;
+        if (preferExercise) {
+          if (type === "exercise") { useExercise = true; basisFallback = false; }
+          else if (type === "maturity") { useExercise = false; basisFallback = true; }
+          else return null;
+        } else {
+          if (type === "maturity" || ((type === "unlabelled" || type === "ordinary") && !explicitBasisDates.has(date))) {
+            useExercise = false; basisFallback = false;
+          } else {
+            return null;
+          }
+        }
+        return {
+          row,
+          securityId: rowSecurityId,
+          date,
+          yield: numberFromRow(row, ["valuation_yield", "valuationYield"]),
+          field: useExercise ? "cbYte" : "cbYtm",
+          basisFallback,
+          provenanceFields: ["valuationYield", "valuation_yield"],
+          reliability: pickFirstString(row, ["reliability"]),
+          dataSource: VALUATION_SOURCE_CHINABOND,
+        };
+      }
       const date = marketRowDate(row);
       const ytm = numberFromRow(row, ["cb_ytm", "cbYtm"]);
       const yte = numberFromRow(row, ["cb_yte", "cbYte"]);
@@ -191,12 +228,15 @@ function pickChinaBondValuation(rows, securityId, requestedDate, preferExercise 
         date,
         yield: yieldValue,
         field: useExercise ? "cbYte" : "cbYtm",
+        basisFallback: preferExercise && !useExercise,
+        provenanceFields: [useExercise ? "cbYte" : "cbYtm", useExercise ? "cb_yte" : "cb_ytm"],
         reliability: pickFirstString(row, ["cb_reliability", "cbReliability"]),
         dataSource: numberFromRow(row, ["data_source", "dataSource"]),
       };
     })
     .filter((item) =>
-      item.securityId === securityId
+      item
+      && item.securityId === securityId
       && isIsoDate(item.date)
       && item.date <= requestedDate
       && Number.isFinite(item.yield)
@@ -205,6 +245,7 @@ function pickChinaBondValuation(rows, securityId, requestedDate, preferExercise 
     )
     .sort((left, right) =>
       right.date.localeCompare(left.date)
+      || Number(left.basisFallback) - Number(right.basisFallback)
       || reliabilityRank(right.reliability) - reliabilityRank(left.reliability)
       || dataSourceRank(left.dataSource) - dataSourceRank(right.dataSource)
     )[0] || null;
@@ -245,14 +286,6 @@ function latestRowsBySecurityId(rows) {
 
 function marketRowDate(row) {
   return pickFirstDateString(row, ["valuation_date", "valuationDate", "issue_date", "issueDate"]);
-}
-
-function reliabilityRank(value) {
-  const text = String(value || "").trim();
-  if (/不推荐|not[\s_-]*recommended/i.test(text)) return 0;
-  if (/推荐|recommended/i.test(text)) return 3;
-  if (/辅助|参考/i.test(text)) return 2;
-  return text ? 1 : 0;
 }
 
 function dataSourceRank(value) {

@@ -1,4 +1,4 @@
-import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261208v5535";
+import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261208v5536";
 
 export const DEFAULT_STATE = {
   version: 5,
@@ -138,8 +138,38 @@ export function durationToDays(value = "") {
   return days.every(value => Number.isFinite(value) && value > 0) ? Math.round(Math.max(...days)) : null;
 }
 
+function canonicalDurationUnit(unit = "") {
+  return ({ 年: "Y", 月: "M", 天: "D" })[unit] || String(unit || "").toUpperCase();
+}
+
+function normalizeDurationSegmentUnits(segment, inheritedUnit = "") {
+  if (!segment.includes("+")) return segment;
+  const trailingUnit = segment.match(/(D|M|Y|天|月|年)$/)?.[1] || "";
+  const legs = segment.split("+").map((part, index) => {
+    if (index > 0 && /^N(?:Y|年)?$/.test(part)) {
+      return { num: "N", unit: part.length > 1 ? part.slice(1) : "" };
+    }
+    const match = part.match(/^(\d+(?:\.\d+)?)(D|M|Y|天|月|年)?$/);
+    if (!match) return null;
+    return { num: match[1], unit: match[2] || "" };
+  });
+  if (!legs.every(Boolean)) return segment;
+  const explicitUnits = [...new Set(
+    legs.map((leg) => canonicalDurationUnit(leg.unit)).filter(Boolean),
+  )];
+  const inheritedCanonical = canonicalDurationUnit(inheritedUnit);
+  if (explicitUnits.length > 1) return segment;
+  if (explicitUnits.length === 1 && !trailingUnit && inheritedCanonical && explicitUnits[0] !== inheritedCanonical) {
+    return segment;
+  }
+  return `${legs.map((leg) => leg.num).join("+")}${trailingUnit}`;
+}
+
 function normalizeDurationText(value = "") {
-  return String(value || "").normalize("NFKC").toUpperCase().replace(/\s+/g, "").replace(/个月/g, "月").replace(/期$/, "");
+  const base = String(value || "").normalize("NFKC").toUpperCase().replace(/\s+/g, "").replace(/个月/g, "月").replace(/期$/, "");
+  if (!base.includes("+")) return base;
+  const overallUnit = base.match(/(D|M|Y|天|月|年)$/)?.[1] || "";
+  return base.split("/").map((segment) => normalizeDurationSegmentUnits(segment, overallUnit)).join("/");
 }
 
 export function durationParts(value = "") {

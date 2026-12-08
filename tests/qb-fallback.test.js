@@ -204,3 +204,75 @@ test('optional DM fields do not trigger redundant QB calls and auto mode degrade
   });
   assert.equal(await rateLimited.post(basic, { securityIdList: [code], fieldNames: ['newCoupRate', 'bondTypeDesc'] }), partialDm);
 });
+
+test('dedicated bond/valuation/data skips redundant QB calls, preserves multi-row bases, guards yield-price pairs and isolates per-source errors', async () => {
+  const valuationPath = root + 'bond/valuation/data';
+  const completeDm = [{ securityId: code, valuationDate: '2026-10-22', valuationYield: 1.85, valuationNetPrice: 99.9, reliability: '', secShortName: '' }];
+  const noQb = createFallbackClient({}, request(), { post: async () => completeDm }, { qbClient: qb(() => { throw new Error('must not call QB'); }) });
+  assert.equal(await noQb.post(valuationPath, {
+    securityIdList: [code], valuationSource: 1,
+    fieldNames: ['securityId', 'secShortName', 'valuationSource', 'valuationDate', 'valuationType', 'reliability', 'valuationYield', 'valuationNetPrice'],
+  }), completeDm);
+
+  // Optioned bond: DM 到期 row and QB 行权 row keep distinct merge keys without colliding.
+  const dmMaturity = { securityId: code, valuationSource: '1', valuationDate: '2026-10-22', valuationType: '到期', valuationYield: 1.9, valuationNetPrice: 98.8 };
+  const qbExercise = qbRow({ valuationSource: '1', valuationDate: '2026-10-22', valuationType: '行权', valuationYield: 1.5, valuationNetPrice: 100.2 });
+  const splitRows = mergeRows(valuationPath, [dmMaturity], [qbExercise]);
+  assert.equal(splitRows.length, 2);
+  assert.equal(splitRows[0].valuationType, '到期');
+  assert.equal(splitRows[1].valuationType, '行权');
+  assert.equal(splitRows[1]._provider, 'QB');
+
+  // Cross-date guard: QB newer date never overrides DM earlier date for same basis.
+  const olderDm = { securityId: code, valuationSource: '1', valuationDate: '2026-10-21', valuationType: '到期', valuationYield: 1.4 };
+  assert.deepEqual(mergeRows(valuationPath, [olderDm], [qbRow({ valuationSource: '1', valuationDate: '2026-10-22', valuationType: '到期', valuationYield: 1.5, valuationNetPrice: 100 })]), [olderDm]);
+
+  // Same-day mismatched yield rejects QB price; matching yield supplements missing price with truthful attribution.
+  const mismatched = mergeRows(valuationPath, [{ ...dmMaturity, valuationYield: 1.4, valuationNetPrice: undefined }], [qbRow({ valuationSource: '1', valuationDate: '2026-10-22', valuationType: '到期', valuationYield: 1.5, valuationNetPrice: 100 })]);
+  assert.equal(mismatched[0].valuationNetPrice, undefined);
+  const matched = mergeRows(valuationPath, [{ ...dmMaturity, valuationYield: 1.5, valuationNetPrice: undefined }], [qbRow({ valuationSource: '1', valuationDate: '2026-10-22', valuationType: '到期', valuationYield: 1.5, valuationNetPrice: 100 })]);
+  assert.equal(matched[0].valuationNetPrice, 100);
+  assert.equal(matched[0]._fieldSources.valuationYield, 'DM');
+  assert.equal(matched[0]._fieldSources.valuationNetPrice, 'QB');
+
+  // Per-source unavailable isolation: GW-000-4006 on source 3 (SHCH) must not disable source 1 (CDC).
+  let cdcCalls = 0;
+  const isolated = createFallbackClient({}, request(), {
+    post: async (path, input) => {
+      if (input.valuationSource === 3) throw new Error('DM HTTP 429: {"code":"GW-000-4006","message":"无订阅套餐"}');
+      cdcCalls += 1;
+      return [{ securityId: code, valuationSource: '1', valuationDate: '2026-10-22', valuationType: '到期', valuationYield: 1.8 }];
+    },
+  }, { qbClient: qb(() => []) });
+  await assert.rejects(isolated.post(valuationPath, { securityIdList: [code], valuationSource: 3, startDate: '2026-10-22', endDate: '2026-10-22' }));
+  const cdcResult = await isolated.post(valuationPath, { securityIdList: [code], valuationSource: 1, startDate: '2026-10-22', endDate: '2026-10-22' });
+  assert.equal(cdcCalls, 1);
+  assert.equal(cdcResult[0].valuationYield, 1.8);
+});
+
+test('auto mode checks full secShortNameList coverage before skipping QB for missing dual tranches', async () => {
+  const dmRows = [{ securityId: '102684999.IB', secShortName: '26华远陆港MTN004A', issuerName: '华远国际陆港集团有限公司', newCoupRate: 0 }];
+  let qbCalled = 0;
+  const client = createFallbackClient({}, new Request('https://local.test/api', { headers: { 'X-Bond-Data-Source': 'auto' } }),
+    { post: async () => dmRows },
+    {
+      qbClient: qb((api, params) => {
+        qbCalled += 1;
+        if (api === 'creditBondIssueInfo' && params.sec_shrt_nm === '26华远陆港MTN004B') {
+          return [{
+            sec_shrt_nm: '26华远陆港MTN004B',
+            sec_full_nm: '华远国际陆港集团有限公司2026年度第四期中期票据(品种二)',
+            ss_sec_code: 'S67619.IB',
+            inst_nm: '华远国际陆港集团有限公司',
+            iss_strt_dt: 20261209,
+            sec_trm: '7Y',
+            sts: '发行中',
+          }];
+        }
+        return [];
+      }),
+    });
+  const result = await client.post(basic, { secShortNameList: ['26华远陆港MTN004A', '26华远陆港MTN004B'] });
+  assert.ok(qbCalled > 0);
+  assert.deepEqual(result.map(row => row.secShortName), ['26华远陆港MTN004A', '26华远陆港MTN004B']);
+});

@@ -11,16 +11,17 @@ const bonds = [
   { securityId: '102600022.IB', secShortName: '26测试MTN022', issuerName, remainingTenor: '5Y',
     bondIssueTenor: '5Y', bondTypeDesc: '中期票据' },
 ];
-function marketRows(ids) {
-  return bonds.filter(bond => ids.includes(bond.securityId)).map(bond => ({
-    ...bond, valuationDate: '2026-09-08', cbYtm: bond.securityId === bonds[0].securityId ? 3 : 2.5,
-    cbYte: bond.securityId === bonds[0].securityId ? 2 : 1.5, cbReliability: '推荐',
-  }));
+function marketRows(ids, valuationSource = 1) {
+  if (valuationSource !== 1) return [];
+  return bonds.filter(bond => ids.includes(bond.securityId)).flatMap(bond => [
+    { ...bond, valuationSource: '1', valuationDate: '2026-09-08', valuationType: '到期', valuationYield: bond.securityId === bonds[0].securityId ? 3 : 2.5, reliability: '推荐' },
+    { ...bond, valuationSource: '1', valuationDate: '2026-09-08', valuationType: '行权', valuationYield: bond.securityId === bonds[0].securityId ? 2 : 1.5, reliability: '推荐' },
+  ]);
 }
 function fakeDm() {
   return { async post(path, body) {
     if (path.endsWith('/outstanding-bonds') || path.endsWith('/info')) return bonds;
-    if (path.endsWith('/date')) return marketRows(body.securityIdList);
+    if (path.endsWith('/valuation/data')) return marketRows(body.securityIdList, body.valuationSource);
     throw new Error(`Unexpected endpoint ${path}`);
   } };
 }
@@ -91,7 +92,7 @@ test('F13 the authenticated valuation API filters the comparable set separately 
     const body = JSON.parse(dmCrypto.sm4DecryptFromBase64Url(init.body, secret));
     let data;
     if (String(url).endsWith('/outstanding-bonds') || String(url).endsWith('/info')) data = bonds;
-    else if (String(url).endsWith('/date')) data = marketRows(body.securityIdList);
+    else if (String(url).endsWith('/valuation/data')) data = marketRows(body.securityIdList, body.valuationSource);
     else throw new Error(`Unexpected mocked endpoint ${url}`);
     return Response.json({ data: dmCrypto.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret) });
   });

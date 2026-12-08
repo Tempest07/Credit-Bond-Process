@@ -75,3 +75,46 @@ test('stale cloud anchor metadata cannot reintroduce a prior issuance around a c
     assert.equal(validateIssueGroup({ tranches: [anchor, old] }, bond), null);
   }
 });
+
+test('explicit A/B letter tranches tolerate cross-source 1-2 day book/start date delta and tranche full-name suffixes', () => {
+  const mtnA = {
+    shortName: '26华远陆港MTN004A',
+    securityId: '102684999.IB',
+    issuerName: '华远国际陆港集团有限公司',
+    fullName: '华远国际陆港集团有限公司2026年度第四期中期票据(品种一)(5+2年期)',
+    subscribeDate: '2026-12-08',
+  };
+  const mtnB = {
+    shortName: '26华远陆港MTN004B',
+    securityId: '',
+    issuerName: '华远国际陆港集团有限公司',
+    fullName: '华远国际陆港集团有限公司2026年度第四期中期票据(品种二)(7年期)',
+    subscribeDate: '2026-12-09',
+  };
+  assert.equal(sameIssuance(mtnA, mtnB), true);
+  assert.deepEqual(
+    validateIssueGroup({ tranches: [mtnA, mtnB] }, mtnA, { shortName: '26华远陆港MTN004A/B' }).tranches.map(t => t.shortName),
+    ['26华远陆港MTN004A', '26华远陆港MTN004B'],
+  );
+
+  // Letter tranche suffix variants (品种A)/(品种B) match while different issue periods stay rejected.
+  const variantA = { ...mtnA, fullName: '华远国际陆港集团有限公司2026年度第四期中期票据(品种A)' };
+  const variantB = { ...mtnB, fullName: '华远国际陆港集团有限公司2026年度第四期中期票据(品种B)' };
+  assert.deepEqual(
+    validateIssueGroup({ tranches: [variantA, variantB] }, variantA, { shortName: '26华远陆港MTN004A/B' }).tranches.map(t => t.shortName),
+    ['26华远陆港MTN004A', '26华远陆港MTN004B'],
+  );
+  const wrongPeriod = { ...variantB, fullName: '华远国际陆港集团有限公司2026年度第五期中期票据(品种B)' };
+  assert.deepEqual(
+    validateIssueGroup({ tranches: [variantA, wrongPeriod] }, variantA, { shortName: '26华远陆港MTN004A/B' }).tranches.map(t => t.shortName),
+    ['26华远陆港MTN004A'],
+  );
+
+  // Distant dates (>2 days) remain rejected even for explicit A/B tranches.
+  const staleB = { ...mtnB, subscribeDate: '2026-11-01' };
+  assert.equal(sameIssuance(mtnA, staleB), false);
+  assert.deepEqual(
+    validateIssueGroup({ tranches: [mtnA, staleB] }, mtnA, { shortName: '26华远陆港MTN004A/B' }).tranches.map(t => t.shortName),
+    ['26华远陆港MTN004A'],
+  );
+});

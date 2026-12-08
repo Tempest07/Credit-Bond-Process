@@ -1,24 +1,24 @@
-import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261208v5535';
-import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261208v5535';
-import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261208v5535';
-import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261208v5535';
-import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261208v5535';
-import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261208v5535';
-import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261208v5535';
-import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261208v5535';
-import { normalizeLookupPayload } from './bond-identity.js?v=20261208v5535';
-import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261208v5535';
-import { createProjectTargetNotes } from './project-target-note.js?v=20261208v5535';
-import { createProjectOfrActions } from './project-ofr-ui.js?v=20261208v5535';
-import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261208v5535';
-import { projectIntakeCutoff } from './project-intake-ai.js?v=20261208v5535';
-import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261208v5535';
-import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261208v5535';
-import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261208v5535';
-import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261208v5535';
-import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261208v5535';
-import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261208v5535';
-import { initDataSourceControl } from './data-source-control.js?v=20261208v5535';
+import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261208v5536';
+import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261208v5536';
+import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261208v5536';
+import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261208v5536';
+import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261208v5536';
+import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261208v5536';
+import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261208v5536';
+import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261208v5536';
+import { normalizeLookupPayload } from './bond-identity.js?v=20261208v5536';
+import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261208v5536';
+import { createProjectTargetNotes } from './project-target-note.js?v=20261208v5536';
+import { createProjectOfrActions } from './project-ofr-ui.js?v=20261208v5536';
+import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261208v5536';
+import { projectIntakeCutoff } from './project-intake-ai.js?v=20261208v5536';
+import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261208v5536';
+import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261208v5536';
+import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261208v5536';
+import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261208v5536';
+import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261208v5536';
+import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261208v5536';
+import { initDataSourceControl } from './data-source-control.js?v=20261208v5536';
 import {
   ABS_CREDIT_CODE,
   ABS_CREDIT_SCOPE_PROJECT,
@@ -57,7 +57,7 @@ import {
   linkAbsCreditApprovalToProject,
   upsertAbsCreditApproval,
   upsertIssuer,
-} from "./core.js?v=20261208v5535";
+} from "./core.js?v=20261208v5536";
 import {
   FTP_TENORS,
   PROJECT_STATUS_OPTIONS,
@@ -87,15 +87,15 @@ import {
   trancheNeedsPayment,
   updateProjectCutoff,
   upsertProject,
-} from "./lifecycle.js?v=20261208v5535";
-import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261208v5535";
-import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261208v5535";
+} from "./lifecycle.js?v=20261208v5536";
+import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261208v5536";
+import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261208v5536";
 import {
   deriveIssuerAlias,
   extractIssuerLegalName,
   parseCreditText,
   parseHistoryText,
-} from "./history-parser.js?v=20261208v5535";
+} from "./history-parser.js?v=20261208v5536";
 import {
   buildProtocolTransferLedgerRows,
   excelDateSerialFromLocalDate,
@@ -112,23 +112,23 @@ import {
   removeProtocolTransfer,
   setProtocolTransferStep,
   upsertProtocolTransfer,
-} from "./protocol-transfer.js?v=20261208v5535";
+} from "./protocol-transfer.js?v=20261208v5536";
 import {
   BUILTIN_PROTOCOL_TRANSFER_TEMPLATES,
   matchProtocolTransferTemplate,
   protocolTransferTemplateById,
-} from "./protocol-transfer-templates.js?v=20261208v5535";
+} from "./protocol-transfer-templates.js?v=20261208v5536";
 import {
   extractProtocolTransferTemplateMetadata,
   patchProtocolTransferDocumentXml,
   protocolTransferApplicationFilename,
   validateProtocolTransferApplication,
-} from "./protocol-transfer-docx.js?v=20261208v5535";
+} from "./protocol-transfer-docx.js?v=20261208v5536";
 import {
   buildUnifiedReminders,
   markDailyMailSent,
   normalizeReminderState,
-} from "./reminders.js?v=20261208v5535";
+} from "./reminders.js?v=20261208v5536";
 import {
   applySecondaryPendingDraftRows,
   applyCodeMappingText,
@@ -156,11 +156,11 @@ import {
   upsertInventoryPositions,
   upsertSecondaryOrders,
   upsertSecondaryTrades,
-} from "./secondary-inventory.js?v=20261208v5535";
+} from "./secondary-inventory.js?v=20261208v5536";
 import {
   TRADE_RECORD_COLUMNS,
   TRADE_RECORD_FORMULA_COLUMNS,
-} from "./trade-record-converter.js?v=20261208v5535";
+} from "./trade-record-converter.js?v=20261208v5536";
 import {
   cloneTradeRecordDraftRows,
   createTradeRecordDraftRows,
@@ -171,16 +171,16 @@ import {
   tradeRecordDmRequestRows,
   updateTradeRecordDraftCell,
   validateTradeRecordDraftRows,
-} from "./trade-record-grid.js?v=20261208v5535";
+} from "./trade-record-grid.js?v=20261208v5536";
 import {
   applyTradeRecordRowsToState,
   buildTradeRecordRows,
   buildTradeRecordTableText,
-} from "./trade-record-ledger.js?v=20261208v5535";
-import { initializeDatePickers } from "./date-picker.js?v=20261208v5535";
-import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261208v5535";
-import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261208v5535";
-import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261208v5535";
+} from "./trade-record-ledger.js?v=20261208v5536";
+import { initializeDatePickers } from "./date-picker.js?v=20261208v5536";
+import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261208v5536";
+import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261208v5536";
+import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261208v5536";
 import {
   PROJECT_SCREENSHOT_BRANCHES,
   cleanProjectScreenshotBondFullName,
@@ -189,35 +189,35 @@ import {
   mergeProjectScreenshotOcrPasses,
   parseProjectScreenshotOcrText,
   selectReliableProjectScreenshotSuggestion,
-} from "./project-screenshot-ocr.js?v=20261208v5535";
+} from "./project-screenshot-ocr.js?v=20261208v5536";
 import {
   buildProjectScreenshotAnalysisTiles,
   detectProjectScreenshotKeyColumns,
   projectScreenshotLineCoverageMatches,
-} from "./project-screenshot-layout.js?v=20261208v5535";
+} from "./project-screenshot-layout.js?v=20261208v5536";
 import {
   inspectProjectScreenshotImageHeader,
   projectScreenshotCompositeBackground,
   projectScreenshotResizeDimensions,
   projectScreenshotResizeRetainsReadableWidth,
-} from "./project-screenshot-image.js?v=20261208v5535";
+} from "./project-screenshot-image.js?v=20261208v5536";
 import {
   applyPaymentReceiptArchiveMutation,
   applyPaymentReceiptCoverageMutation,
   buildPaymentReceiptOriginalFileTree,
   buildPaymentReceiptCoverage,
   normalizePaymentReceiptPageGroups,
-} from "./payment-receipts.js?v=20261208v5535";
+} from "./payment-receipts.js?v=20261208v5536";
 import {
   buildIssuerSearchIndex,
   searchIssuerIndex,
-} from "./issuer-search.js?v=20261208v5535";
+} from "./issuer-search.js?v=20261208v5536";
 import {
   formatStateChangeSummary,
   statePayloadEquals,
-} from "./state-history.js?v=20261208v5535";
-import { initializeBondList } from "./bond-list-editor.js?v=20261208v5535";
-import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261208v5535";
+} from "./state-history.js?v=20261208v5536";
+import { initializeBondList } from "./bond-list-editor.js?v=20261208v5536";
+import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261208v5536";
 
 const LOCAL_BETA = readLocalBetaPolicy(location.hostname, window.__BOND_LOCAL_BETA__);
 const LOCAL_KEY = "credit-bond-process-state-v1";
@@ -6610,13 +6610,28 @@ function renderProjectDmAssist(payload) {
     return;
   }
   const abs = Boolean(normalized.isAbs || normalized.absInfo || /^(ABS|ABN)$/i.test(String(issueGroup?.instrumentType || "")));
+  const usableTranches = !abs && typeof projectDmUsableTranches === "function" ? projectDmUsableTranches(issueGroup) : [];
+  const multiTranche = usableTranches.length > 1;
+  const formatTenor = (value) => typeof normalizeDmTenor === "function" ? normalizeDmTenor(value) : String(value || "").trim();
+  const summaryShortName = multiTranche && typeof compactProjectShortNames === "function" && typeof uniqueNonEmpty === "function"
+    ? compactProjectShortNames(uniqueNonEmpty(usableTranches.map((tranche) => tranche.shortName || tranche.securityId))) || normalized.shortName
+    : normalized.shortName;
+  const summaryDuration = multiTranche && typeof compactProjectDurations === "function"
+    ? compactProjectDurations(usableTranches.map((tranche) => formatTenor(tranche.tenor)).filter(Boolean)) || formatTenor(normalized.durationText)
+    : formatTenor(normalized.durationText);
+  const summaryScale = multiTranche && typeof sumFinite === "function"
+    ? sumFinite(usableTranches.map((tranche) => numberOrNull(tranche.actualScale) ?? numberOrNull(tranche.planScale)))
+    : numberOrNull(normalized.absInfo?.totalScale ?? issueGroup?.totalScale ?? normalized.issueScaleYi);
+  const summaryInquiry = multiTranche && typeof uniqueNonEmpty === "function"
+    ? uniqueNonEmpty(usableTranches.map((tranche) => tranche.inquiryRange)).join(" / ") || normalized.inquiryRange
+    : normalized.inquiryRange;
   const facts = [
     abs ? (normalized.instrumentType || normalized.absInfo?.type || "ABS") : "",
-    normalized.shortName,
+    summaryShortName,
     abs ? (normalized.absInfo?.planName || issueGroup?.issueName || "") : normalized.issuerName,
-    !abs && normalized.durationText ? `期限 ${normalized.durationText}` : "",
-    Number.isFinite(numberOrNull(normalized.absInfo?.totalScale ?? issueGroup?.totalScale ?? normalized.issueScaleYi)) ? `规模 ${formatNumber(normalized.absInfo?.totalScale ?? issueGroup?.totalScale ?? normalized.issueScaleYi)}亿` : "",
-    normalized.inquiryRange ? `区间 ${normalized.inquiryRange}` : "",
+    !abs && summaryDuration ? `期限 ${summaryDuration}` : "",
+    Number.isFinite(summaryScale) ? `规模 ${formatNumber(summaryScale)}亿` : "",
+    summaryInquiry ? `区间 ${summaryInquiry}` : "",
   ].filter(Boolean);
   output.innerHTML = `
     <div class="project-dm-assist-head">
@@ -6755,12 +6770,25 @@ function formatRateListInput(values = []) {
 }
 
 function normalizeDmTenor(value = "") {
-  const text = String(value || "").trim();
+  const text = String(value || "").normalize("NFKC").replace(/＋/g, "+").replace(/\s+/g, "").trim();
   if (!text) return "";
-  const match = text.match(/^(\d+(?:\.\d+)?)(D|M|Y)$/i);
-  if (!match) return text;
-  const unit = match[2].toUpperCase() === "D" ? "D" : match[2].toUpperCase() === "M" ? "M" : "Y";
-  return `${match[1]}${unit}`;
+  const canonicalUnit = (unit = "") => ({ 天: "D", 月: "M", 年: "Y" })[unit] || unit.toUpperCase();
+  const plain = text.match(/^(\d+(?:\.\d+)?)(D|M|Y|天|月|年)$/i);
+  if (plain) return `${plain[1]}${canonicalUnit(plain[2])}`;
+  if (text.includes("+")) {
+    const parts = text.replace(/期$/, "").split("+");
+    const parsed = parts.map((part, index) => {
+      if (index > 0 && /^N(?:Y|年)?$/i.test(part)) return { num: "N", unit: part.length > 1 ? "Y" : "" };
+      const match = part.match(/^(\d+(?:\.\d+)?)(D|M|Y|天|月|年)?$/i);
+      if (!match) return null;
+      return { num: match[1], unit: match[2] ? canonicalUnit(match[2]) : "" };
+    });
+    if (parsed.every(Boolean)) {
+      const units = [...new Set(parsed.map((item) => item.unit).filter(Boolean))];
+      if (units.length <= 1) return `${parsed.map((item) => item.num).join("+")}${units[0] || "Y"}`;
+    }
+  }
+  return text;
 }
 
 function compactProjectDurations(values) {

@@ -38,17 +38,39 @@ export function sameTrancheSeries(a, b) {
     && a.replace(/(\d)[A-Z]$/, "$1") === b.replace(/(\d)[A-Z]$/, "$1"));
 }
 
+function dateDayNumber(value) {
+  const text = String(value || "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return NaN;
+  const stamp = Date.parse(`${text}T00:00:00Z`);
+  return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === text
+    ? Math.round(stamp / 86400000)
+    : NaN;
+}
+
+export function compatibleIssuanceDates(aDate, bDate, { sameSeries = false } = {}) {
+  if (!aDate || !bDate) return true;
+  if (aDate === bDate) return true;
+  if (!sameSeries) return false;
+  const left = dateDayNumber(aDate);
+  const right = dateDayNumber(bDate);
+  return Number.isFinite(left) && Number.isFinite(right) && Math.abs(left - right) <= 2;
+}
+
 function issueName(value) {
   // Preserve the year and issuance number; strip only the individual tranche label.
   return String(value || "").normalize("NFKC").toUpperCase()
-    .replace(/\(?品种[一二三四五六七八九十\d]+\)?/g, "")
-    .replace(/\bTRANCHE\s+[A-Z0-9]+\b/g, "").replace(/\s+/g, "");
+    .replace(/\(?品种(?:[一二三四五六七八九十\d]+|[A-Z])\)?/g, "")
+    .replace(/\bTRANCHE\s+[A-Z0-9]+\b/g, "")
+    .replace(/\s+/g, "")
+    .replace(/\(\d+(?:\.\d+)?(?:\+(?:\d+(?:\.\d+)?|N))*(?:Y|M|D|年|月|天)期?\)/g, "")
+    .replace(/\([A-Z]\)$/, "");
 }
 
 export function sameIssuance(a = {}, b = {}) {
   if (a.issuerName && b.issuerName && bondName(a.issuerName) !== bondName(b.issuerName)) return false;
-  if (a.subscribeDate && b.subscribeDate && a.subscribeDate !== b.subscribeDate) return false;
-  if (sameTrancheSeries(a.shortName, b.shortName)) return true;
+  const letterSeries = sameTrancheSeries(a.shortName, b.shortName);
+  if (!compatibleIssuanceDates(a.subscribeDate, b.subscribeDate, { sameSeries: letterSeries })) return false;
+  if (letterSeries) return true;
   return Boolean(a.issuerName && b.issuerName && a.subscribeDate && b.subscribeDate
     && a.fullName && b.fullName && issueName(a.fullName) === issueName(b.fullName));
 }
@@ -74,7 +96,9 @@ export function validateIssueGroup(group, normalized = {}, query = {}) {
     if (bondName(entry.shortName) === bondName(target.shortName) && entry.securityId && target.securityId
       && !sameSecurityCode(entry.securityId, target.securityId)) return false;
     if (entry.issuerName && normalized.issuerName && bondName(entry.issuerName) !== bondName(normalized.issuerName)) return false;
-    if (entry.subscribeDate && normalized.subscribeDate && entry.subscribeDate !== normalized.subscribeDate) return false;
+    const sameSeriesWithTarget = sameTrancheSeries(entry.shortName, target.shortName)
+      || bondName(entry.shortName) === bondName(target.shortName);
+    if (!compatibleIssuanceDates(entry.subscribeDate, normalized.subscribeDate, { sameSeries: sameSeriesWithTarget })) return false;
     if (!abs && entry.fullName && normalized.fullName && issueName(entry.fullName) !== issueName(normalized.fullName)) return false;
     if (anchors.includes(entry)) return true;
     if (queryNames.length > 1 && queryNames.some(shortName => sameBondIdentity(entry, { shortName }))) return true;

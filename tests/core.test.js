@@ -996,3 +996,51 @@ test("expands combined slash short names when parsing project briefs without spl
   assert.deepEqual(parsed.shortNames, ["26青城15", "26青城16"]);
   assert.deepEqual(parsed.durationParts, ["3+3+3Y", "5+5Y"]);
 });
+
+test("parses per-leg unit option tenors (5Y+2Y, 5Y+2/7Y, 3Y+NY) without misparsing mixed units", () => {
+  assert.equal(durationToDays("5Y+2Y"), 5 * 365);
+  assert.equal(durationToDays("5Y+2Y/7Y"), 7 * 365);
+  assert.equal(durationToDays("5Y+2/7Y"), 7 * 365);
+  assert.deepEqual(durationParts("5Y+2Y/7Y"), ["5+2Y", "7Y"]);
+  assert.deepEqual(durationParts("5Y+2/7Y"), ["5+2Y", "7Y"]);
+  assert.equal(durationToDays("3Y+NY"), 3 * 365);
+  assert.equal(durationToDays("1Y+6M"), null);
+  assert.deepEqual(durationParts("1Y+6M"), []);
+
+  const issuer = normalizeIssuer({
+    id: "huayuan-1",
+    legalName: "华远国际陆港集团有限公司",
+    linkedBranch: "太原分行",
+    subjectRating: "AAA",
+    ratingAgency: "大公国际",
+    hiddenRating: "AA",
+    credit: { approvedAmount: 10, approvedRatio: 20, investmentTermText: "7年" },
+  });
+  const generated = generateOpinion({
+    shortName: "26华远陆港MTN004A/B",
+    shortNames: ["26华远陆港MTN004A", "26华远陆港MTN004B"],
+    fullName: "华远国际陆港集团有限公司2026年度第四期中期票据",
+    issuerName: "华远国际陆港集团有限公司",
+    branch: "太原分行",
+    durationText: "5+2/7Y",
+    durationParts: ["5+2Y", "7Y"],
+    durationDays: 7 * 365,
+    issueScale: 9,
+    inquiryRanges: [{ low: 1.5, high: 2.03 }, { low: 1.7, high: 2.18 }],
+    inquiryLow: 1.5,
+    inquiryHigh: 2.03,
+    inquiryLow2: 1.7,
+    inquiryHigh2: 2.18,
+    venue: "银行间",
+    offeringType: "公募",
+    leadUnderwriter: "渤海银行",
+    sponsorStatus: "非我行主承",
+    subjectRating: "AAA",
+    ratingAgency: "大公国际",
+    hiddenRating: "AA",
+    warnings: [],
+  }, issuer);
+  assert.equal(generated.suggestion.trancheSuggestions.length, 2);
+  assert.deepEqual(generated.suggestion.trancheSuggestions.map((item) => item.durationText), ["5+2Y", "7Y"]);
+  assert.equal(generated.warnings.some((warning) => warning.includes("无法解析")), false);
+});

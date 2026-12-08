@@ -504,24 +504,28 @@ test("DM valuation assistant uses current DM valuations and cross-market tech ad
           special_item: "",
         };
       });
-    } else if (url.includes("/bond/market-data/date")) {
+    } else if (url.includes("/bond/valuation/data")) {
       assert.deepEqual(request.startDate, "2026-06-19");
       assert.deepEqual(request.endDate, "2026-06-26");
-      assert.ok(request.securityIdList.length <= 5);
+      assert.ok(request.securityIdList.length <= 500);
       assert.ok(request.securityIdList.includes("102600010.IB"));
       assert.ok(!request.securityIdList.includes("102600999.IB"));
-      data = request.securityIdList.map((securityId) => ({
-        security_id: securityId,
-        sec_short_name: securityId === "2520001.SH"
-          ? "25青岛城投KJ01"
-          : securityId === "102600010.IB"
-            ? "25青岛城投MTN010"
-            : "25青岛城投MTN001",
-        valuation_date: "2026-06-26",
-        cb_ytm: securityId === "2520001.SH" ? 2.46 : securityId === "102600010.IB" ? 2.51 : 2.5,
-        cb_yte: securityId === "2520001.SH" ? 2.46 : securityId === "102600010.IB" ? 2.51 : 2.5,
-        cb_reliability: "推荐",
-      }));
+      if (request.valuationSource === 1) {
+        data = request.securityIdList.flatMap((securityId) => {
+          const shortName = securityId === "2520001.SH"
+            ? "25青岛城投KJ01"
+            : securityId === "102600010.IB"
+              ? "25青岛城投MTN010"
+              : "25青岛城投MTN001";
+          const rate = securityId === "2520001.SH" ? 2.46 : securityId === "102600010.IB" ? 2.51 : 2.5;
+          return [
+            { security_id: securityId, sec_short_name: shortName, valuation_source: "1", valuation_date: "2026-06-26", valuation_type: "到期", valuation_yield: rate, reliability: "推荐" },
+            { security_id: securityId, sec_short_name: shortName, valuation_source: "1", valuation_date: "2026-06-26", valuation_type: "行权", valuation_yield: rate, reliability: "推荐" },
+          ];
+        });
+      } else {
+        data = [];
+      }
     } else {
       throw new Error(`unexpected DM path: ${url}`);
     }
@@ -539,7 +543,7 @@ test("DM valuation assistant uses current DM valuations and cross-market tech ad
     assert.equal(response.status, 200);
     const payload = await response.json();
     assert.equal(payload.ok, true);
-    assert.equal(payload.source, "DM market-data/date");
+    assert.equal(payload.source, "DM bond/valuation/data");
     assert.equal(payload.trancheSuggestions[0].years, 5);
     assert.ok(payload.trancheSuggestions[0].method.includes("交易所科创债约4bp"));
     const techComparable = payload.trancheSuggestions[0].comparableItems.find((item) => item.shortName === "25青岛城投KJ01");
@@ -548,7 +552,7 @@ test("DM valuation assistant uses current DM valuations and cross-market tech ad
     assert.ok(!payload.trancheSuggestions[0].comparableItems.some((item) => item.shortName === "25青岛城投MTN002"));
     assert.ok(techComparable.marketAdjustment > 0.03);
     assert.ok(payload.trancheSuggestions[0].center > 2.48 && payload.trancheSuggestions[0].center < 2.52);
-    assert.ok(calls.some((url) => url.includes("/bond/market-data/date")));
+    assert.ok(calls.some((url) => url.includes("/bond/valuation/data")));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -590,31 +594,27 @@ test("DM valuation assistant prefers society code when loading issuer comparable
         payment_order: "普通债权",
         special_item: "",
       }));
-    } else if (url.includes("/bond/market-data/date")) {
+    } else if (url.includes("/bond/valuation/data")) {
       assert.deepEqual(request.securityIdList, ["256800002.SH"]);
-      assert.deepEqual(request.dataSourceList, [1, 3, 4, 7]);
+      assert.ok([1, 2].includes(request.valuationSource));
       assert.deepEqual(request.fieldNames, [
         "securityId",
         "secShortName",
-        "issuerName",
-        "remainingTenor",
-        "dataSource",
-        "issueDate",
-        "cbReliability",
-        "cbYtm",
-        "cbYte",
-        "csReliability",
-        "csYtm",
-        "csYte",
-        "spiderYield",
+        "valuationSource",
+        "valuationDate",
+        "valuationType",
+        "reliability",
+        "valuationYield",
       ]);
-      data = [{
+      data = request.valuationSource === 1 ? [{
         security_id: "256800002.SH",
         sec_short_name: "26锡城02",
-        issue_date: "2026-06-30",
-        cb_ytm: 2.4575,
-        cb_reliability: "推荐",
-      }];
+        valuation_source: "1",
+        valuation_date: "2026-06-30",
+        valuation_type: "到期",
+        valuation_yield: 2.4575,
+        reliability: "推荐",
+      }] : [];
     } else {
       throw new Error(`unexpected DM path: ${url}`);
     }
@@ -671,22 +671,26 @@ test("DM valuation assistant retries without field projection when projected row
         payment_order: "普通债权",
         special_item: "",
       }];
-    } else if (url.includes("/bond/market-data/date")) {
+    } else if (url.includes("/bond/valuation/data")) {
       marketDataCalls += 1;
-      assert.deepEqual(request.dataSourceList, [1, 3, 4, 7]);
-      if (marketDataCalls === 1) {
-        assert.ok(request.fieldNames.includes("issueDate"));
-        assert.ok(!request.fieldNames.includes("valuationDate"));
-        data = [{ security_id: securityId, sec_short_name: "25投影MTN001" }];
+      if (request.valuationSource === 1) {
+        if (request.fieldNames) {
+          assert.ok(request.fieldNames.includes("valuationDate"));
+          assert.ok(request.fieldNames.includes("valuationYield"));
+          data = [{ security_id: securityId, sec_short_name: "25投影MTN001" }];
+        } else {
+          data = [{
+            security_id: securityId,
+            sec_short_name: "25投影MTN001",
+            valuation_source: "1",
+            valuation_date: "2026-07-17",
+            valuation_type: "到期",
+            valuation_yield: 1.8123,
+            reliability: "推荐",
+          }];
+        }
       } else {
-        assert.equal(request.fieldNames, undefined);
-        data = [{
-          security_id: securityId,
-          sec_short_name: "25投影MTN001",
-          issue_date: "2026-07-17",
-          cb_ytm: 1.8123,
-          cb_reliability: "推荐",
-        }];
+        data = [];
       }
     } else {
       throw new Error(`unexpected DM path: ${url}`);
@@ -710,7 +714,7 @@ test("DM valuation assistant retries without field projection when projected row
     assert.equal(payload.diagnostic.marketDataFallbackRequests, 1);
     assert.equal(payload.diagnostic.marketDataFallbackSecurities, 1);
     assert.equal(payload.diagnostic.marketDataFallbackErrors, 0);
-    assert.equal(marketDataCalls, 2);
+    assert.equal(marketDataCalls, 3);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -812,15 +816,15 @@ test("DM valuation assistant calibrates sparse tenors with implied-rating ChinaB
         payment_order: "普通债权",
         special_item: "",
       }));
-    } else if (url.includes("/bond/market-data/date")) {
+    } else if (url.includes("/bond/valuation/data")) {
       data = request.securityIdList.map((securityId) => ({
         security_id: securityId,
         sec_short_name: securities.find((item) => item.security_id === securityId)?.sec_short_name,
+        valuation_source: String(request.valuationSource),
         valuation_date: "2026-06-26",
-        cb_ytm: rates.get(securityId),
-        cb_reliability: "推荐",
-        cs_ytm: rates.get(securityId) + 0.2,
-        cs_reliability: "推荐",
+        valuation_type: "到期",
+        valuation_yield: request.valuationSource === 1 ? rates.get(securityId) : rates.get(securityId) + 0.2,
+        reliability: "推荐",
       }));
     } else if (url.includes("/bond/yield-curve/data")) {
       assert.equal(request.curveName, "中债中短期票据收益率曲线(AA+)");
@@ -897,16 +901,18 @@ test("DM valuation assistant interpolates standard ChinaBond nodes for the Wusha
         payment_order: "普通债权",
         special_item: "",
       }));
-    } else if (url.includes("/bond/market-data/date")) {
+    } else if (url.includes("/bond/valuation/data")) {
       assert.equal(request.startDate, "2026-07-03");
       assert.equal(request.endDate, "2026-07-10");
-      data = [{
+      data = request.valuationSource === 1 ? [{
         security_id: securityId,
         sec_short_name: "25武商MTN001",
+        valuation_source: "1",
         valuation_date: "2026-07-10",
-        cb_ytm: 1.7106,
-        cb_reliability: "推荐",
-      }];
+        valuation_type: "到期",
+        valuation_yield: 1.7106,
+        reliability: "推荐",
+      }] : [];
     } else if (url.includes("/bond/yield-curve/data")) {
       assert.equal(request.curveName, "中债中短期票据收益率曲线(AA)");
       assert.deepEqual(request.curveTermList, ["3", "2"]);
@@ -973,16 +979,18 @@ test("DM valuation assistant falls back to implied-rating curve when comparables
         payment_order: "普通债权",
         special_item: "",
       }));
-    } else if (url.includes("/bond/market-data/date")) {
+    } else if (url.includes("/bond/valuation/data")) {
       assert.equal(request.startDate, "2026-07-06");
       assert.equal(request.endDate, "2026-07-13");
-      data = [{
+      data = request.valuationSource === 1 ? [{
         security_id: securityId,
         sec_short_name: "25葛洲集SCP003",
+        valuation_source: "1",
         valuation_date: "2026-07-13",
-        cb_ytm: null,
-        cb_reliability: "推荐",
-      }];
+        valuation_type: "到期",
+        valuation_yield: null,
+        reliability: "推荐",
+      }] : [];
     } else if (url.includes("/bond/yield-curve/data")) {
       assert.equal(request.curveName, "中债中短期票据收益率曲线(AAA)");
       assert.deepEqual(request.curveTermList, ["0.25", "0.5"]);
@@ -1073,6 +1081,26 @@ test("DM valuation assistant uses each bond's own YTE or YTM basis and rejects u
   }];
   const aliasValuation = valuationTest.pickDmValuationRate(aliasRows, false, "2026-07-10", "2026-07-10");
   assert.equal(aliasValuation.rate, 1.61);
+
+  // Dedicated bond/valuation/data multi-row handling: 非推荐 rejected, 可信 accepted, 推荐 preferred, SHCH source 3 supported.
+  const dedicatedRows = [
+    { valuation_date: "2026-07-10", valuation_source: "1", valuation_type: "行权", valuation_yield: 1.72, reliability: "非推荐" },
+    { valuation_date: "2026-07-10", valuation_source: "2", valuation_type: "行权", valuation_yield: 1.75, reliability: "可信" },
+    { valuation_date: "2026-07-10", valuation_source: "2", valuation_type: "到期", valuation_yield: 1.93, reliability: "推荐" },
+    { valuation_date: "2026-07-10", valuation_source: "3", valuation_type: "到期", valuation_yield: 1.98, reliability: "" },
+  ];
+  const dedicatedExercise = valuationTest.pickDmValuationRate(dedicatedRows, true, "2026-07-10", "2026-07-10");
+  assert.equal(dedicatedExercise.rate, 1.75);
+  assert.equal(dedicatedExercise.sourceField, "csYte");
+  assert.equal(dedicatedExercise.sourceCount, 1);
+  const dedicatedMaturity = valuationTest.pickDmValuationRate(dedicatedRows, false, "2026-07-10", "2026-07-10");
+  assert.equal(dedicatedMaturity.rate, 1.93);
+  assert.equal(dedicatedMaturity.sourceField, "csYtm");
+  assert.equal(dedicatedMaturity.sourceCount, 2);
+  assert.equal(dedicatedMaturity.sourceSpreadBp, 5);
+  const shchOnly = valuationTest.pickDmValuationRate([dedicatedRows[3]], false, "2026-07-10", "2026-07-10");
+  assert.equal(shchOnly.rate, 1.98);
+  assert.equal(shchOnly.sourceField, "spiderYield");
 });
 
 test("DM valuation assistant tracks cross-source spread and never treats issue date as valuation date", () => {

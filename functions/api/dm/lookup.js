@@ -1,7 +1,7 @@
 import { requireUser } from "../_auth.js";
 import { readStoredStateRow } from "../../../state-storage.js";
 import { lookupWindImpliedRating, windImpliedRatingEnabled } from "../_wind.js";
-import { sameBondIdentity, sameSecurityCode, sameIssuance, validateIssueGroup, normalizeLookupPayload } from "../../../bond-identity.js";
+import { sameBondIdentity, sameSecurityCode, sameIssuance, sameTrancheSeries, compatibleIssuanceDates, validateIssueGroup, normalizeLookupPayload } from "../../../bond-identity.js";
 import { createFallbackClient, withDataSources } from "../qb/fallback.js";
 import { fieldProvider, rowProvenance } from '../qb/provenance.js';
 import { resolveDataSourceMode } from '../_data-source.js';
@@ -1053,9 +1053,12 @@ function resolveDmDurationText(primaryRow, basicRow) {
   const basicTenor = pickFirstString(basicRow, ["bond_matu", "bondMatu"]);
   const specialItem = pickFirstString(basicRow, ["special_item", "specialItem"]);
   const unit = dmTenorUnit(primaryTenor) || dmTenorUnit(basicTenor) || "Y";
-  const explicitOptionTenor = normalizeDmOptionTenor(basicTenor, unit)
-    || normalizeDmOptionTenor(specialItem, unit);
-  if (explicitOptionTenor) return { value: explicitOptionTenor, source: basicTenor && normalizeDmOptionTenor(basicTenor, unit) ? "bond_matu" : "special_item" };
+  const basicOption = normalizeDmOptionTenor(basicTenor, unit);
+  if (basicOption) return { value: basicOption, source: "bond_matu" };
+  const primaryOption = normalizeDmOptionTenor(primaryTenor, unit);
+  if (primaryOption) return { value: primaryOption, source: "bond_issue_tenor" };
+  const specialOption = normalizeDmOptionTenor(specialItem, unit);
+  if (specialOption) return { value: specialOption, source: "special_item" };
 
   const inferred = inferDmOptionTenorFromDates(primaryTenor, primaryRow, basicRow);
   if (inferred) return { value: inferred, source: "next_option_date" };
@@ -1080,14 +1083,39 @@ function normalizeDmPlainTenor(value, explicitUnit = "") {
 
 function normalizeDmOptionTenor(value = "", fallbackUnit = "Y") {
   const text = String(value || "")
+    .normalize("NFKC")
     .replace(/＋/g, "+")
     .replace(/\s+/g, "")
     .toUpperCase();
   if (!text || !text.includes("+")) return "";
-  const match = text.match(/(\d+(?:\.\d+)?(?:\+\d+(?:\.\d+)?){1,})(D|M|Y|天|月|年)?(?:期)?/i);
+  const canonicalUnit = (unit = "") => ({ 年: "Y", 月: "M", 天: "D" })[unit] || unit.toUpperCase();
+  const stripped = text.replace(/期$/, "");
+  const legs = stripped.split("+");
+  if (legs.length >= 2) {
+    const parsed = legs.map((part, index) => {
+      if (index > 0 && /^N(?:Y|年)?$/.test(part)) return { num: "N", unit: part.length > 1 ? "Y" : "" };
+      const match = part.match(/^(\d+(?:\.\d+)?)(D|M|Y|天|月|年)?$/);
+      if (!match) return null;
+      return { num: match[1], unit: match[2] ? canonicalUnit(match[2]) : "" };
+    });
+    if (parsed.every(Boolean)) {
+      const units = [...new Set(parsed.map((item) => item.unit).filter(Boolean))];
+      if (units.length <= 1) return `${parsed.map((item) => item.num).join("+")}${units[0] || canonicalUnit(fallbackUnit || "Y")}`;
+      return "";
+    }
+  }
+  const match = text.match(/(\d+(?:\.\d+)?)(D|M|Y|天|月|年)?((?:\+(?:\d+(?:\.\d+)?|N)(?:D|M|Y|天|月|年)?)+)(?:期)?/);
   if (!match) return "";
-  const unit = match[2] || fallbackUnit || "Y";
-  return `${match[1]}${unit.toUpperCase()}`;
+  const subParts = `${match[1]}${match[2] || ""}${match[3]}`.split("+").map((part, index) => {
+    if (index > 0 && /^N(?:Y|年)?$/.test(part)) return { num: "N", unit: part.length > 1 ? "Y" : "" };
+    const partMatch = part.match(/^(\d+(?:\.\d+)?)(D|M|Y|天|月|年)?$/);
+    if (!partMatch) return null;
+    return { num: partMatch[1], unit: partMatch[2] ? canonicalUnit(partMatch[2]) : "" };
+  });
+  if (!subParts.every(Boolean)) return "";
+  const units = [...new Set(subParts.map((item) => item.unit).filter(Boolean))];
+  if (units.length > 1) return "";
+  return `${subParts.map((item) => item.num).join("+")}${units[0] || canonicalUnit(fallbackUnit || "Y")}`;
 }
 
 function dmTenorUnit(value = "") {
@@ -2188,7 +2216,9 @@ function buildIssueGroupFromDmRows(normalized, query, primary, basic) {
     if (rowNameMatch === "series" && !issuerMatched) return false;
     if (issuerTarget && rowIssuer && issuerMatchScore(rowIssuer, issuerTarget) < 90) return false;
     const rowDate = pickFirstDateString(row, ["subscribe_date", "subscribeDate", "issue_start_date", "issueStartDate"]);
-    if (subscribeDate && rowDate && rowDate !== subscribeDate) return false;
+    const rowSameSeries = rowNames.some((name) => targetNames.some((target) =>
+      sameTrancheSeries(name, target) || normalizeLookupName(name) === normalizeLookupName(target)));
+    if (!compatibleIssuanceDates(subscribeDate, rowDate, { sameSeries: rowSameSeries })) return false;
     const exactBond = rowSecurityIds(row).some((id) => targets.securityIds.some((target) => securityIdMatches(id, target)))
       || rowNames.some((name) => targetNames.some((target) => normalizeLookupName(name) === normalizeLookupName(target)));
     // Exchange serials such as 03/04/05 share a name family, not necessarily
@@ -2246,13 +2276,15 @@ function dmRowIssueEntry(row) {
   const planWan = numberFromRow(row, ["plan_issue_amount", "planIssueAmount"]);
   const actualWan = numberFromRow(row, ["actu_issue_amount", "actuIssueAmount", "actu_iss_amut", "actuIssAmut", "new_size", "newSize"]);
   const couponRate = numberFromRow(row, ["coupon_rate", "couponRate", "issue_rate", "issueRate", "winning_rate", "winningRate"]);
+  const rawTenor = pickFirstString(row, ["bond_issue_tenor", "bondIssueTenor", "bond_matu", "bondMatu"]);
+  const normalizedTenor = rawTenor ? (normalizeDmOptionTenor(rawTenor) || normalizeDmPlainTenor(rawTenor)) : "";
   return {
     shortName: pickFirstString(row, ["sec_short_name", "secShortName"]),
     securityId: pickFirstString(row, ["security_id", "securityId"]),
     fullName: pickFirstString(row, ["sec_full_name", "secFullName"]),
     issuerName: pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]),
     subscribeDate: pickFirstDateString(row, ["subscribe_date", "subscribeDate", "issue_start_date", "issueStartDate"]),
-    durationText: pickFirstString(row, ["bond_issue_tenor", "bondIssueTenor", "bond_matu", "bondMatu"]),
+    durationText: normalizedTenor,
     planScale: Number.isFinite(planWan) ? round(planWan / 10000, 4) : null,
     actualScale: Number.isFinite(actualWan) ? round(actualWan / 10000, 4) : null,
     inquiryRange: normalizeInquiryRange(pickFirstString(row, ["subscribe_rate", "subscribeRate"])),
@@ -2557,13 +2589,44 @@ function projectIssueEntries(project) {
 }
 
 function uniqueIssueEntries(entries) {
-  const seen = new Set();
   const result = [];
   for (const entry of entries) {
-    const key = `${normalizeLookupName(entry.shortName)}|${normalizeSecurityId(entry.securityId)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(entry);
+    const entryName = normalizeLookupName(entry.shortName);
+    const entryCode = normalizeSecurityId(entry.securityId);
+    const entryIssuer = normalizeIssuerMatchText(entry.issuerName || "");
+    const existingIndex = result.findIndex((item) => {
+      const itemName = normalizeLookupName(item.shortName);
+      const itemCode = normalizeSecurityId(item.securityId);
+      if (entryName !== itemName) return false;
+      if (entryCode && itemCode) return sameSecurityCode(entryCode, itemCode);
+      const itemIssuer = normalizeIssuerMatchText(item.issuerName || "");
+      return !entryIssuer || !itemIssuer || entryIssuer === itemIssuer;
+    });
+    if (existingIndex < 0) {
+      result.push(entry);
+      continue;
+    }
+    const existing = result[existingIndex];
+    result[existingIndex] = {
+      ...entry,
+      ...existing,
+      shortName: existing.shortName || entry.shortName,
+      securityId: existing.securityId || entry.securityId,
+      fullName: existing.fullName || entry.fullName,
+      issuerName: existing.issuerName || entry.issuerName,
+      subscribeDate: existing.subscribeDate || entry.subscribeDate,
+      durationText: existing.durationText || entry.durationText,
+      planScale: existing.planScale ?? entry.planScale,
+      actualScale: existing.actualScale ?? entry.actualScale,
+      inquiryRange: existing.inquiryRange || entry.inquiryRange,
+      couponRate: existing.couponRate ?? entry.couponRate,
+      trancheLevel: existing.trancheLevel || entry.trancheLevel,
+      sharePct: existing.sharePct ?? entry.sharePct,
+      expectedMaturityDate: existing.expectedMaturityDate || entry.expectedMaturityDate,
+      debtRating: existing.debtRating || entry.debtRating,
+      debtRatingAgency: existing.debtRatingAgency || entry.debtRatingAgency,
+      isCancelledIssue: Boolean(existing.isCancelledIssue || entry.isCancelledIssue),
+    };
   }
   return result;
 }

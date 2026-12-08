@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const VERSION = "20261208v5535";
+const VERSION = "20261208v5536";
 
 test("exposes a readable product version consistent with package metadata", async () => {
   const [html, packageText, lockText] = await Promise.all([
@@ -111,12 +111,13 @@ test("queues compact issuance-result entry without blocking the project workspac
 });
 
 test("ships a configurable dark DM realtime quote tab without a large text-entry surface", async () => {
-  const [html, app, realtime, endpoint, valuationEndpoint, styles] = await Promise.all([
+  const [html, app, realtime, endpoint, valuationEndpoint, valuationHelper, styles] = await Promise.all([
     readFile(new URL("../index.html", import.meta.url), "utf8"),
     readFile(new URL("../app.js", import.meta.url), "utf8"),
     readFile(new URL("../realtime-quotes.js", import.meta.url), "utf8"),
     readFile(new URL("../functions/api/dm/realtime-quotes.js", import.meta.url), "utf8"),
     readFile(new URL("../functions/api/dm/realtime-valuations.js", import.meta.url), "utf8"),
+    readFile(new URL("../functions/api/dm/_valuation-data.js", import.meta.url), "utf8"),
     readFile(new URL("../styles.css", import.meta.url), "utf8"),
   ]);
 
@@ -152,7 +153,8 @@ test("ships a configurable dark DM realtime quote tab without a large text-entry
   assert.match(realtime, /\{ id: "identity", label: "债券", width: 240,/);
   assert.match(endpoint, /bond\/market-data\/realtime-quote/);
   assert.match(endpoint, /brokerBreakdownAvailable: false/);
-  assert.match(valuationEndpoint, /bond\/market-data\/date/);
+  assert.match(valuationEndpoint, /VALUATION_DATA_PATH/);
+  assert.match(valuationHelper, /bond\/valuation\/data/);
   assert.match(valuationEndpoint, /cbYtm/);
   assert.match(valuationEndpoint, /csYte/);
   assert.match(styles, /\.view\[data-view="realtime-quotes"\][^{]*\{[^}]*background:[^}]*#070a10/s);

@@ -4,7 +4,7 @@ import test from "node:test";
 import { __test__, onRequestPost } from "../functions/api/dm/realtime-valuations.js";
 
 const BASIC_INFO_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/info";
-const MARKET_DATA_DATE_PATH = "/dm-quant-func-service/api/v1/bond/market-data/date";
+const VALUATION_DATA_PATH = "/dm-quant-func-service/api/v1/bond/valuation/data";
 
 test("returns latest ChinaBond and CSI valuations with the correct exercise basis", async () => {
   const calls = [];
@@ -19,33 +19,57 @@ test("returns latest ChinaBond and CSI valuations with the correct exercise basi
           next_option_date: "2027-06-01",
         }];
       }
-      assert.equal(path, MARKET_DATA_DATE_PATH);
+      assert.equal(path, VALUATION_DATA_PATH);
+      if (request.valuationSource === 1) {
+        return [
+          {
+            security_id: "102482906.IB",
+            valuation_source: "1",
+            valuation_date: "2026-09-03",
+            valuation_type: "到期",
+            reliability: "推荐",
+            valuation_yield: 2.3,
+            valuation_net_price: 99.8,
+          },
+          {
+            security_id: "102482906.IB",
+            valuation_source: "1",
+            valuation_date: "2026-09-04",
+            valuation_type: "到期",
+            reliability: "非推荐",
+            valuation_yield: 2.27,
+            valuation_net_price: 99.9,
+          },
+          {
+            security_id: "102482906.IB",
+            valuation_source: "1",
+            valuation_date: "2026-09-04",
+            valuation_type: "行权",
+            reliability: "推荐",
+            valuation_yield: 2.25,
+            valuation_net_price: 100.2234,
+          },
+        ];
+      }
+      assert.equal(request.valuationSource, 2);
       return [
         {
           security_id: "102482906.IB",
-          issue_date: "2026-09-03",
-          data_source: 1,
-          cb_reliability: "推荐",
-          cb_ytm: 2.3,
-          cb_yte: 2.28,
-          cb_npte: 100.1234,
-          cs_reliability: "推荐",
-          cs_ytm: 2.31,
-          cs_yte: 2.29,
-          cs_npte: 100.101,
+          valuation_source: "2",
+          valuation_date: "2026-09-04",
+          valuation_type: "到期",
+          reliability: "",
+          valuation_yield: 2.28,
+          valuation_net_price: 99.85,
         },
         {
           security_id: "102482906.IB",
-          issue_date: "2026-09-04",
-          data_source: 1,
-          cb_reliability: "推荐",
-          cb_ytm: 2.27,
-          cb_yte: 2.25,
-          cb_npte: 100.2234,
-          cs_reliability: "推荐",
-          cs_ytm: 2.28,
-          cs_yte: 2.26,
-          cs_npte: 100.201,
+          valuation_source: "2",
+          valuation_date: "2026-09-04",
+          valuation_type: "行权",
+          reliability: "推荐",
+          valuation_yield: 2.26,
+          valuation_net_price: 100.201,
         },
       ];
     },
@@ -54,6 +78,7 @@ test("returns latest ChinaBond and CSI valuations with the correct exercise basi
 
   assert.equal(response.status, 200);
   assert.equal(payload.ok, true);
+  assert.equal(payload.sourcePath, VALUATION_DATA_PATH);
   assert.equal(payload.rows[0].preferredBasis, "行权");
   assert.deepEqual(payload.rows[0].chinaBond, {
     securityId: "102482906.IB",
@@ -66,10 +91,11 @@ test("returns latest ChinaBond and CSI valuations with the correct exercise basi
     dataSource: 1,
   });
   assert.equal(payload.rows[0].chinaSecurities.yield, 2.26);
-  assert.equal(calls.filter((call) => call.path === MARKET_DATA_DATE_PATH).length, 1);
-  assert.deepEqual(calls.at(-1).request.dataSourceList, [1, 3, 4, 7]);
-  assert.ok(calls.at(-1).request.fieldNames.includes("cbYtm"));
-  assert.ok(calls.at(-1).request.fieldNames.includes("csYte"));
+  const valCalls = calls.filter((call) => call.path === VALUATION_DATA_PATH);
+  assert.equal(valCalls.length, 2);
+  assert.deepEqual(valCalls.map((call) => call.request.valuationSource).sort(), [1, 2]);
+  assert.ok(valCalls[0].request.fieldNames.includes("valuationYield"));
+  assert.ok(valCalls[0].request.fieldNames.includes("valuationNetPrice"));
 });
 
 test("uses maturity valuation for an ordinary bond and preserves missing institutions", () => {
@@ -79,9 +105,11 @@ test("uses maturity valuation for an ordinary bond and preserves missing institu
     requestedDate: "2026-09-04",
     marketRows: [{
       security_id: "250004.IB",
-      issue_date: "2026-09-04",
-      cb_ytm: 1.955,
-      cb_nptm: 101.02,
+      valuation_source: "1",
+      valuation_date: "2026-09-04",
+      valuation_type: "到期",
+      valuation_yield: 1.955,
+      valuation_net_price: 101.02,
     }],
   });
 
@@ -91,23 +119,35 @@ test("uses maturity valuation for an ordinary bond and preserves missing institu
   assert.equal(result.chinaSecurities, null);
 });
 
-test("batches market-data requests at the DM five-security limit", async () => {
+test("sends up to 500 securities per institution in a single batch and survives partial single-source failure", async () => {
   const calls = [];
   const securityIds = Array.from({ length: 11 }, (_, index) => `${String(250001 + index).padStart(6, "0")}.IB`);
   const response = await onRequestPost(context({
     securityIds,
     post: async (path, request) => {
       calls.push({ path, request });
-      return [];
+      if (path === BASIC_INFO_PATH) return [];
+      if (request.valuationSource === 2) throw new Error("CSI temporary error");
+      return request.securityIdList.map((securityId) => ({
+        securityId,
+        valuationSource: "1",
+        valuationDate: request.endDate,
+        valuationType: "到期",
+        reliability: "推荐",
+        valuationYield: 2.01,
+        valuationNetPrice: 100.1,
+      }));
     },
   }));
   const payload = await response.json();
 
   assert.equal(response.status, 200);
   assert.equal(payload.rows.length, 11);
-  const marketCalls = calls.filter((call) => call.path === MARKET_DATA_DATE_PATH);
-  assert.equal(marketCalls.length, 3);
-  assert.deepEqual(marketCalls.map((call) => call.request.securityIdList.length), [5, 5, 1]);
+  const marketCalls = calls.filter((call) => call.path === VALUATION_DATA_PATH);
+  assert.equal(marketCalls.length, 2);
+  assert.deepEqual(marketCalls.map((call) => call.request.securityIdList.length), [11, 11]);
+  assert.equal(payload.rows[0].chinaBond.yield, 2.01);
+  assert.equal(payload.rows[0].chinaSecurities, null);
 });
 
 function context({ securityIds, post }) {

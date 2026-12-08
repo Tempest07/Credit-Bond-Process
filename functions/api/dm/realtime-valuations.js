@@ -14,12 +14,23 @@ import {
   rowsFromDm,
   validateDmConfig,
 } from "./lookup.js";
+import {
+  VALUATION_BATCH_SIZE,
+  VALUATION_DATA_FIELDS,
+  VALUATION_DATA_PATH,
+  VALUATION_SOURCE_CHINABOND,
+  VALUATION_SOURCE_CSI,
+  chunkIds,
+  isDedicatedValuationRow,
+  isValuationStopError,
+  reliabilityRank,
+  rowValuationSource,
+  rowValuationType,
+  tagValuationRows,
+} from "./_valuation-data.js";
 
 const BASIC_INFO_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/info";
-const MARKET_DATA_DATE_PATH = "/dm-quant-func-service/api/v1/bond/market-data/date";
 const MAX_SECURITIES = 200;
-const MARKET_DATA_BATCH_SIZE = 5;
-const MARKET_DATA_CONCURRENCY = 4;
 const MARKET_DATA_LOOKBACK_DAYS = 7;
 const REQUEST_TIMEOUT_MS = 20_000;
 const DATA_SOURCE_LIST = [1, 3, 4, 7];
@@ -30,23 +41,6 @@ const BASIC_FIELDS = [
   "nextOptionDate",
   "bondMatu",
   "specialItem",
-];
-
-const VALUATION_FIELDS = [
-  "securityId",
-  "secShortName",
-  "issueDate",
-  "dataSource",
-  "cbReliability",
-  "cbYtm",
-  "cbYte",
-  "cbNptm",
-  "cbNpte",
-  "csReliability",
-  "csYtm",
-  "csYte",
-  "csNptm",
-  "csNpte",
 ];
 
 export async function onRequestPost(context) {
@@ -90,7 +84,7 @@ export async function onRequestPost(context) {
     return json(withDataSources({
       ok: true,
       source: "DM",
-      sourcePath: MARKET_DATA_DATE_PATH,
+      sourcePath: VALUATION_DATA_PATH,
       sourceScope: "最新可用中债/中证估值",
       requestedDate,
       fetchedAt: new Date().toISOString(),
@@ -99,7 +93,7 @@ export async function onRequestPost(context) {
         requested: securityIds.length,
         basicRows: basicRows.length,
         marketRows: marketRows.length,
-        marketDataBatches: Math.ceil(securityIds.length / MARKET_DATA_BATCH_SIZE),
+        marketDataBatches: Math.ceil(securityIds.length / VALUATION_BATCH_SIZE),
       },
     }, dm));
   } catch (error) {
@@ -134,18 +128,31 @@ async function lookupBasicRows(dm, securityIds, signal) {
 }
 
 async function lookupValuationRows(dm, securityIds, requestedDate, signal) {
-  const batches = chunk(securityIds, MARKET_DATA_BATCH_SIZE);
+  const batches = chunkIds(securityIds, VALUATION_BATCH_SIZE);
+  const startDate = offsetIsoDate(requestedDate, -MARKET_DATA_LOOKBACK_DAYS);
+  const sources = [VALUATION_SOURCE_CHINABOND, VALUATION_SOURCE_CSI];
   const rows = [];
-  for (let index = 0; index < batches.length; index += MARKET_DATA_CONCURRENCY) {
-    const group = batches.slice(index, index + MARKET_DATA_CONCURRENCY);
-    const results = await Promise.all(group.map((securityIdList) => dm.post(MARKET_DATA_DATE_PATH, {
+  for (const securityIdList of batches) {
+    const settled = await Promise.allSettled(sources.map((valuationSource) => dm.post(VALUATION_DATA_PATH, {
       securityIdList,
-      dataSourceList: DATA_SOURCE_LIST,
-      startDate: offsetIsoDate(requestedDate, -MARKET_DATA_LOOKBACK_DAYS),
+      valuationSource,
+      startDate,
       endDate: requestedDate,
-      fieldNames: VALUATION_FIELDS,
+      fieldNames: VALUATION_DATA_FIELDS,
     }, { signal })));
-    for (const result of results) rows.push(...rowsFromDm(result));
+    const stop = settled.find((item) => item.status === "rejected" && isValuationStopError(item.reason));
+    if (stop) throw stop.reason;
+    let fulfilledCount = 0;
+    let firstError = null;
+    settled.forEach((item, index) => {
+      if (item.status === "fulfilled") {
+        fulfilledCount += 1;
+        rows.push(...tagValuationRows(rowsFromDm(item.value), sources[index]));
+      } else if (!firstError) {
+        firstError = item.reason;
+      }
+    });
+    if (fulfilledCount === 0 && firstError) throw firstError;
   }
   return rows;
 }
@@ -164,6 +171,7 @@ function buildValuationRow({ securityId, basic = {}, marketRows = [], requestedD
 }
 
 function pickInstitutionValuation(rows, securityId, requestedDate, prefix, preferExercise = false) {
+  const expectedSource = prefix === "cb" ? VALUATION_SOURCE_CHINABOND : VALUATION_SOURCE_CSI;
   const descriptors = prefix === "cb"
     ? {
         reliability: ["cb_reliability", "cbReliability"],
@@ -180,8 +188,49 @@ function pickInstitutionValuation(rows, securityId, requestedDate, prefix, prefe
         npte: ["cs_npte", "csNpte"],
       };
 
-  return rows
+  const explicitBasisDates = new Set();
+  for (const row of rows) {
+    if (securityKey(row) !== securityId || !isDedicatedValuationRow(row) || rowValuationSource(row) !== expectedSource) continue;
+    const date = pickFirstDateString(row, ["valuation_date", "valuationDate"]);
+    const type = rowValuationType(row);
+    if (date && (type === "exercise" || type === "maturity")) explicitBasisDates.add(date);
+  }
+
+  const chosen = rows
     .map((row) => {
+      if (isDedicatedValuationRow(row)) {
+        if (securityKey(row) !== securityId || rowValuationSource(row) !== expectedSource) return null;
+        const date = pickFirstDateString(row, ["valuation_date", "valuationDate"]);
+        const type = rowValuationType(row);
+        if (type === "unknown") return null;
+        let useExercise;
+        let basisFallback;
+        if (preferExercise) {
+          if (type === "exercise") { useExercise = true; basisFallback = false; }
+          else if (type === "maturity") { useExercise = false; basisFallback = true; }
+          else return null;
+        } else {
+          if (type === "maturity" || ((type === "unlabelled" || type === "ordinary") && !explicitBasisDates.has(date))) {
+            useExercise = false; basisFallback = false;
+          } else if (type === "exercise") {
+            useExercise = true; basisFallback = true;
+          } else {
+            return null;
+          }
+        }
+        return {
+          securityId,
+          ...rowProvenance(row, ["valuationYield", "valuation_yield", "valuationNetPrice", "valuation_net_price"]),
+          date,
+          yield: numberFromRow(row, ["valuation_yield", "valuationYield"]),
+          netPrice: numberFromRow(row, ["valuation_net_price", "valuationNetPrice"]),
+          basis: useExercise ? "行权" : "到期",
+          field: `${prefix}${useExercise ? "Yte" : "Ytm"}`,
+          reliability: pickFirstString(row, ["reliability"]),
+          dataSource: expectedSource,
+          _basisFallback: basisFallback,
+        };
+      }
       const date = marketRowDate(row);
       const ytm = numberFromRow(row, descriptors.ytm);
       const yte = numberFromRow(row, descriptors.yte);
@@ -198,17 +247,24 @@ function pickInstitutionValuation(rows, securityId, requestedDate, prefix, prefe
         field: `${prefix}${useExercise ? "Yte" : "Ytm"}`,
         reliability: pickFirstString(row, descriptors.reliability),
         dataSource: numberFromRow(row, ["data_source", "dataSource"]),
+        _basisFallback: useExercise !== preferExercise,
       };
     })
-    .filter((item) => item.securityId === securityId
+    .filter((item) => item
+      && item.securityId === securityId
       && isIsoDate(item.date)
       && item.date <= requestedDate
       && Number.isFinite(item.yield)
       && item.yield > -5
       && item.yield < 25)
     .sort((left, right) => right.date.localeCompare(left.date)
+      || Number(left._basisFallback) - Number(right._basisFallback)
       || reliabilityRank(right.reliability) - reliabilityRank(left.reliability)
       || dataSourceRank(left.dataSource) - dataSourceRank(right.dataSource))[0] || null;
+
+  if (!chosen) return null;
+  const { _basisFallback, ...result } = chosen;
+  return result;
 }
 
 function bondPrefersExerciseYield(row, requestedDate = "") {
@@ -234,14 +290,6 @@ function marketRowDate(row) {
   return pickFirstDateString(row, ["valuation_date", "valuationDate", "issue_date", "issueDate"]);
 }
 
-function reliabilityRank(value) {
-  const text = String(value || "").trim();
-  if (/不推荐|not[\s_-]*recommended/i.test(text)) return 0;
-  if (/推荐|recommended/i.test(text)) return 3;
-  if (/辅助|参考/i.test(text)) return 2;
-  return text ? 1 : 0;
-}
-
 function dataSourceRank(value) {
   const index = DATA_SOURCE_LIST.indexOf(Number(value));
   return index >= 0 ? index : DATA_SOURCE_LIST.length;
@@ -261,12 +309,6 @@ function isIsoDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return false;
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
-
-function chunk(items, size) {
-  const groups = [];
-  for (let index = 0; index < items.length; index += size) groups.push(items.slice(index, index + size));
-  return groups;
 }
 
 export const __test__ = {

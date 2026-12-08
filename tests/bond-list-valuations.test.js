@@ -155,24 +155,28 @@ test('same-date recommendation and source preference are deterministic and contr
   assert.equal(match([ib], [row, { ...row, cbYtm: 1.6 }])[ib].reason, 'ambiguous');
 });
 
-test('API batches 20 unique codes by five, keeps all full codes and uses only read-only DM endpoints', async () => {
+test('API queries dedicated bond/valuation/data by institution in a single batch up to 500 codes', async () => {
   const calls = [];
   const codes = Array.from({ length: 20 }, (_, index) => String(123456 + index) + '.SH');
   const response = await onRequestPost({ request: request({ codes }), env, data: { dmClient: { async post(path, body, options) {
     calls.push({ path, body, options });
     if (path.endsWith('/basic-info/info')) return [];
-    return body.securityIdList.map(securityId => ({ security_id: securityId, issue_date: body.endDate, cs_ytm: 1.5, cs_nptm: 100 }));
+    return body.securityIdList.map(securityId => ({
+      security_id: securityId, valuation_source: '2', valuation_date: body.endDate,
+      valuation_type: '到期', reliability: '推荐', valuation_yield: 1.5, valuation_net_price: 100,
+    }));
   } } }, get DB() { throw new Error('D1 must not be touched'); } });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
   const payload = await response.json();
   assert.equal(payload.source, 'DM');
+  assert.equal(payload.sourcePath, '/dm-quant-func-service/api/v1/bond/valuation/data');
   assert.ok(Number.isFinite(Date.parse(payload.fetchedAt)));
-  assert.equal(calls.length, 5);
-  assert.deepEqual(calls.slice(1).map(call => call.body.securityIdList.length), [5, 5, 5, 5]);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].path, '/dm-quant-func-service/api/v1/bond/valuation/data');
+  assert.equal(calls[1].body.valuationSource, 2);
+  assert.equal(calls[1].body.securityIdList.length, 20);
   assert.ok(calls.every(call => call.options.signal));
-  assert.ok(calls.slice(1).every(call => call.path.endsWith('/bond/market-data/date')));
-  assert.deepEqual(calls[1].body.dataSourceList, [1, 3, 4, 7]);
   assert.equal(payload.results[codes[0]].yield, 1.5);
   assert.equal(Object.keys(payload.results).length, 20);
 });
@@ -182,17 +186,90 @@ test('API uses the existing encrypted DM client, normalizes casing and deduplica
   const seen = [];
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(dmCrypto.sm4DecryptFromBase64Url(init.body, secret));
-    seen.push({ url, body });
+    seen.push({ url: String(url), body });
     assert.equal(init.headers['X-Dm-App-Key'], 'test');
-    const data = String(url).endsWith('/market-data/date') ? [{ securityId: ib, issueDate: body.endDate, cbYtm: 1.5 }] : [];
+    const data = String(url).endsWith('/bond/valuation/data')
+      ? [{ securityId: ib, valuationSource: '1', valuationDate: body.endDate, valuationType: '到期', valuationYield: 1.5 }]
+      : [];
     return new Response(JSON.stringify({ data: dmCrypto.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret) }));
   };
   try {
     const response = await onRequestPost({ request: request({ codes: [' ' + ib.toLowerCase() + ' ', ib] }), env });
     assert.equal(response.status, 200);
     assert.deepEqual(seen.map(call => call.body.securityIdList), [[ib], [ib]]);
+    assert.ok(seen[1].url.endsWith('/bond/valuation/data'));
+    assert.equal(seen[1].body.valuationSource, 1);
     assert.equal((await response.json()).results[ib].yield, 1.5);
   } finally { globalThis.fetch = original; }
+});
+
+test('dedicated valuation rows handle multi-row optioned bonds, plain bonds, reliability ranking and strict guards', () => {
+  const basic = [{ securityId: ib, nextOptionDate: '2028-10-22' }];
+  // Optioned bond returning BOTH 行权 and 到期 with equal reliability must pick 行权 without false ambiguity.
+  const both = match([ib], [
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '到期', reliability: '推荐', valuationYield: 1.8, valuationNetPrice: 99.5 },
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '行权', reliability: '推荐', valuationYield: 1.5, valuationNetPrice: 101.2 },
+  ], basic)[ib];
+  assert.deepEqual([both.status, both.basis, both.yield, both.netPrice, both.field, both.basisFallback], ['matched', '行权', 1.5, 101.2, 'cbYte', false]);
+
+  // Optioned bond with ONLY 到期 falls back explicitly.
+  const fallback = match([ib], [
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '到期', reliability: '推荐', valuationYield: 1.8, valuationNetPrice: 99.5 },
+  ], basic)[ib];
+  assert.deepEqual([fallback.status, fallback.basis, fallback.yield, fallback.field, fallback.basisFallback], ['matched', '到期', 1.8, 'cbYtm', true]);
+
+  // Optioned bond with blank valuationType fails closed.
+  assert.equal(match([ib], [
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '', valuationYield: 1.5 },
+  ], basic)[ib].status, 'missing');
+
+  // Plain bond prefers 到期, never substitutes 行权, allows single unlabelled, rejects conflicting unlabelled.
+  const plain = match([ib], [
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '行权', reliability: '推荐', valuationYield: 1.4 },
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '到期', reliability: '可信', valuationYield: 1.7, valuationNetPrice: 100.3 },
+  ])[ib];
+  assert.deepEqual([plain.status, plain.basis, plain.yield, plain.netPrice, plain.field], ['matched', '到期', 1.7, 100.3, 'cbYtm']);
+  assert.equal(match([ib], [{ securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '行权', valuationYield: 1.4 }])[ib].status, 'missing');
+  assert.equal(match([ib], [{ securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '', valuationYield: 1.65 }])[ib].yield, 1.65);
+  assert.equal(match([ib], [
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '', valuationYield: 1.65 },
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '', valuationYield: 1.75 },
+  ])[ib].reason, 'ambiguous');
+
+  // Reliability ranking: 推荐 > 可信 > '' > 非推荐 / 不推荐 (非推荐 must NOT match 推荐!).
+  const ranked = match([ib], [
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '到期', reliability: '非推荐', valuationYield: 2.1 },
+    { securityId: ib, valuationSource: '1', valuationDate: asOf, valuationType: '到期', reliability: '可信', valuationYield: 1.75 },
+  ])[ib];
+  assert.equal(ranked.yield, 1.75);
+  assert.equal(ranked.reliability, '可信');
+
+  // Cross-institution contamination is rejected (fail closed).
+  assert.equal(match([ib], [
+    { securityId: ib, valuationSource: '2', _requestedValuationSource: 1, valuationDate: asOf, valuationType: '到期', valuationYield: 1.6 },
+  ])[ib].status, 'missing');
+});
+
+test('mixed IB and exchange batch keeps healthy institution when the other institution fails', async () => {
+  const response = await onRequestPost({
+    request: request({ codes: [ib, sh] }),
+    env,
+    data: {
+      dmClient: {
+        async post(path, body) {
+          if (path.endsWith('/basic-info/info')) return [];
+          if (body.valuationSource === 1) throw new Error('CDC upstream temporary error');
+          return [{ securityId: sh, valuationSource: '2', valuationDate: body.endDate, valuationType: '到期', reliability: '推荐', valuationYield: 1.88, valuationNetPrice: 100.2 }];
+        },
+      },
+    },
+  });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.results[sh].status, 'matched');
+  assert.equal(payload.results[sh].yield, 1.88);
+  assert.equal(payload.results[ib].status, 'error');
+  assert.equal(payload.results[ib].reason, 'upstream_failed');
 });
 
 test('upstream failures, timeouts and malformed rows fail safely without secret details or a fake result', async () => {

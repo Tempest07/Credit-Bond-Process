@@ -35,10 +35,10 @@ test('DM model evidence keeps more than five raw candidates and prefers latest d
   const dm={post:async(path,body)=>{
     if(path.endsWith('/outstanding-bonds'))return bonds;
     if(path.endsWith('/info'))return bonds;
-    if(path.endsWith('/date'))return bonds.filter(c=>body.securityIdList.includes(c.securityId)).flatMap((c,i)=>[
-      {...c,valuationDate:'2026-09-07',cbYtm:1.7,cbReliability:'推荐'},
-      ...(Number(c.securityId.at(-1))<6?[{...c,valuationDate:'2026-09-08',cbYtm:1.75,cbReliability:'推荐'}]:[]),
-    ]);
+    if(path.endsWith('/valuation/data'))return body.valuationSource===1?bonds.filter(c=>body.securityIdList.includes(c.securityId)).flatMap((c)=>[
+      {...c,valuationSource:'1',valuationDate:'2026-09-07',valuationType:'到期',valuationYield:1.7,reliability:'推荐'},
+      ...(Number(c.securityId.at(-1))<6?[{...c,valuationSource:'1',valuationDate:'2026-09-08',valuationType:'到期',valuationYield:1.75,reliability:'推荐'}]:[]),
+    ]):[];
     throw new Error('Unexpected endpoint');
   }};
   const e=await collectModelValuationEvidence(dm,{issuerName:'示例公司',shortName:'新券MTN009',durationText:'5Y',offeringType:'公募',venue:'银行间'}, {now:new Date('2026-09-09T09:00:00Z')});

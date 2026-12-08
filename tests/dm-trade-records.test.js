@@ -7,7 +7,7 @@ import {
 } from "../functions/api/dm/trade-records.js";
 
 const BASIC_INFO_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/info";
-const MARKET_DATA_PATH = "/dm-quant-func-service/api/v1/bond/market-data/date";
+const VALUATION_DATA_PATH = "/dm-quant-func-service/api/v1/bond/valuation/data";
 
 test("maps the three former Wind formula fields to batched DM values", async () => {
   const calls = [];
@@ -24,11 +24,11 @@ test("maps the three former Wind formula fields to batched DM values", async () 
           { security_id: "102682402.IB", sec_short_name: "26青岛城投MTN003", bond_type_desc: "中期票据" },
         ];
       }
-      assert.equal(path, MARKET_DATA_PATH);
+      assert.equal(path, VALUATION_DATA_PATH);
       return [
-        { security_id: "102682206.IB", issue_date: "2026-07-23", data_source: 1, cb_reliability: "推荐", cb_ytm: 2.335 },
-        { security_id: "102682206.IB", issue_date: "2026-07-24", data_source: 1, cb_ytm: 9.999 },
-        { security_id: "102682402.IB", issue_date: "2026-07-22", data_source: 3, cb_ytm: 1.97 },
+        { security_id: "102682206.IB", valuation_source: "1", valuation_date: "2026-07-23", valuation_type: "到期", reliability: "推荐", valuation_yield: 2.335 },
+        { security_id: "102682206.IB", valuation_source: "1", valuation_date: "2026-07-24", valuation_type: "到期", valuation_yield: 9.999 },
+        { security_id: "102682402.IB", valuation_source: "1", valuation_date: "2026-07-22", valuation_type: "到期", valuation_yield: 1.97 },
       ];
     },
   }));
@@ -45,16 +45,37 @@ test("maps the three former Wind formula fields to batched DM values", async () 
   assert.deepEqual(payload.formulaMapping, {
     shortName: "bond/basic-info/info.secShortName",
     bondType: "bond/basic-info/info.bondTypeDesc",
-    valuationYield: "bond/market-data/date.cbYte/cbYtm（按中债推荐口径）",
+    valuationYield: "bond/valuation/data.valuationYield（中债行权/到期推荐口径）",
   });
   assert.equal(calls.length, 2);
   assert.equal(calls[0].request.securityIdList.length, 2);
   assert.equal(calls[1].request.securityIdList.length, 2);
+  assert.equal(calls[1].request.valuationSource, 1);
   assert.equal(calls[1].request.startDate, "2026-07-16");
   assert.equal(calls[1].request.endDate, "2026-07-23");
-  assert.deepEqual(calls[1].request.dataSourceList, [1, 3, 4, 7]);
-  assert.ok(calls[1].request.fieldNames.includes("cbYtm"));
-  assert.ok(calls[1].request.fieldNames.includes("cbYte"));
+  assert.ok(calls[1].request.fieldNames.includes("valuationYield"));
+  assert.ok(calls[1].request.fieldNames.includes("valuationType"));
+});
+
+test("selects dedicated exercise vs maturity rows and ranks 推荐 above 非推荐", () => {
+  const optioned = __test__.buildResult(
+    { id: "secondary:opt", securityId: "102682206.IB", requestedDate: "2026-07-23" },
+    { security_id: "102682206.IB", sec_short_name: "测试含权债", bond_type_desc: "中期票据", next_option_date: "2028-07-23" },
+    [
+      { security_id: "102682206.IB", valuation_source: "1", valuation_date: "2026-07-23", valuation_type: "到期", reliability: "推荐", valuation_yield: 2.15 },
+      { security_id: "102682206.IB", valuation_source: "1", valuation_date: "2026-07-23", valuation_type: "行权", reliability: "非推荐", valuation_yield: 1.95 },
+      { security_id: "102682206.IB", valuation_source: "1", valuation_date: "2026-07-23", valuation_type: "行权", reliability: "推荐", valuation_yield: 1.88 },
+    ],
+  );
+  assert.equal(optioned.valuationYield, 1.88);
+  assert.equal(optioned.valuationField, "cbYte");
+
+  const plainWithOnlyExercise = __test__.buildResult(
+    { id: "secondary:plain", securityId: "102682206.IB", requestedDate: "2026-07-23" },
+    { security_id: "102682206.IB", sec_short_name: "测试普通债", bond_type_desc: "中期票据" },
+    [{ security_id: "102682206.IB", valuation_source: "1", valuation_date: "2026-07-23", valuation_type: "行权", reliability: "推荐", valuation_yield: 1.88 }],
+  );
+  assert.equal(plainWithOnlyExercise.valuationYield, null);
 });
 
 test("does not use an exercise yield for an ordinary bond", () => {

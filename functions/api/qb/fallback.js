@@ -3,12 +3,15 @@ import { basicFallback } from './basic.js';
 import { marketFallback } from './market.js';
 import { ratingsCurvesFallback } from './ratings-curves.js';
 import { resolveDataSourceMode } from '../_data-source.js';
+import { VALUATION_DATA_PATH, classifyValuationType, parseValuationSource } from '../dm/_valuation-data.js';
 
+const isValuationDataPath = path => String(path || '') === VALUATION_DATA_PATH;
 const present = value => value !== null && value !== undefined && !(typeof value === 'string' && (!value.trim() || /^(?:--?|—|N\/?A|NULL|NONE|NAN)$/i.test(value.trim()))) && !(typeof value === 'number' && !Number.isFinite(value));
 const canonical = value => String(value ?? '').normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 const snake = key => key.replace(/[A-Z]/g, c => '_' + c.toLowerCase());
 const numericFields = new Set(['newcouprate','isscouprate','couponrate','planissueamount','actuissueamount','actuissamut',
-  'cbytm','cbyte','cbnptm','cbnpte','csytm','csyte','csnptm','csnpte','yield']);
+  'cbytm','cbyte','cbnptm','cbnpte','csytm','csyte','csnptm','csnpte','yield',
+  'valuationyield','valuationnetprice','remainingtenoryear','dayvaluationfullprice','enddayvaluationfullprice']);
 const OPTIONAL_DM_FIELDS = new Set(['cbYte', 'csYte', 'cbNpte', 'csNpte', 'spiderYield', 'ratingOutlook']);
 const validField = (value, key) => present(value) && (!numericFields.has(key.replaceAll('_','').toLowerCase())
   || typeof value === 'number' || typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim()) && Number.isFinite(Number(value)));
@@ -52,8 +55,11 @@ export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs =
       signal?.throwIfAborted();
       remember(input);
       let original, dmRows = [], dmError;
+      const unavailableKey = isValuationDataPath(path) && input?.valuationSource !== undefined
+        ? `${path}#${parseValuationSource(input.valuationSource) ?? input.valuationSource}`
+        : path;
       if (mode === 'qb') { /* Explicit QB mode never calls DM. */ }
-      else if (unavailable.has(path)) dmError = unavailable.get(path);
+      else if (unavailable.has(unavailableKey)) dmError = unavailable.get(unavailableKey);
       else try {
         const timeout = AbortSignal.timeout(dmTimeoutMs);
         const dmSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -63,7 +69,7 @@ export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs =
       } catch (error) {
         signal?.throwIfAborted();
         dmError = error;
-        if (/HTTP (?:401|403|429)|无订阅|Timeout|timed? ?out|abort/i.test(String(error?.message))) unavailable.set(path, error);
+        if (/HTTP (?:401|403|429)|无订阅|Timeout|timed? ?out|abort/i.test(String(error?.message))) unavailable.set(unavailableKey, error);
       }
       remember(input, dmRows);
       if (!dmError && complete(dmRows, input, path)) return original;
@@ -116,13 +122,29 @@ function replaceRows(original, merged) {
   return merged;
 }
 
+function targetGroups(dmRows, input) {
+  const codes = list(input.securityIdList).map(canonical);
+  if (codes.length) return codes.map(id => dmRows.filter(row => code(row) === id));
+  const names = list(input.secShortNameList).map(canonical);
+  if (names.length) return names.map(target => dmRows.filter(row => name(row) === target));
+  return [dmRows];
+}
+
 function complete(dmRows, input, path = '') {
   if (!dmRows.length) return false;
+  if (isValuationDataPath(path)) {
+    const targets = targetGroups(dmRows, input);
+    const needsNetPrice = list(input.fieldNames).includes('valuationNetPrice');
+    return targets.every(group => group.length && group.some(row =>
+      present(get(row, 'valuationDate'))
+      && present(get(row, 'valuationYield'))
+      && (!needsNetPrice || present(get(row, 'valuationNetPrice')))
+    ));
+  }
   const fields = list(input.fieldNames);
   if (!fields.length) {
     if (/\/bond\/basic-info\/(?:info|outstanding-bonds)$/.test(String(path || ''))) {
-      const codes = list(input.securityIdList).map(canonical);
-      const targets = codes.length ? codes.map(id => dmRows.filter(row => code(row) === id)) : [dmRows];
+      const targets = targetGroups(dmRows, input);
       return targets.every(group => group.length && group.every(row =>
         present(get(row, 'securityId'))
         && (present(get(row, 'secShortName')) || present(get(row, 'issuerName')))
@@ -133,8 +155,7 @@ function complete(dmRows, input, path = '') {
   }
   const requiredFields = fields.filter(field => !OPTIONAL_DM_FIELDS.has(field));
   const checkedFields = requiredFields.length ? requiredFields : fields;
-  const codes = list(input.securityIdList).map(canonical);
-  const targets = codes.length ? codes.map(id => dmRows.filter(row => code(row) === id)) : [dmRows];
+  const targets = targetGroups(dmRows, input);
   return targets.every(group => group.length && checkedFields.every(field => group.some(row => present(get(row, field)))));
 }
 
@@ -154,10 +175,21 @@ async function dispatch(path, input, client) {
   return null;
 }
 
+function valuationSourceKey(row) {
+  const parsed = parseValuationSource(get(row, 'valuationSource') ?? row?._requestedValuationSource);
+  return parsed ? String(parsed) : canonical(get(row, 'valuationSource'));
+}
+
+function valuationTypeKey(row) {
+  const classified = classifyValuationType(get(row, 'valuationType'));
+  return classified === 'exercise' || classified === 'maturity' ? classified : canonical(get(row, 'valuationType'));
+}
+
 function keyFor(path, row) {
   if (/curve/.test(path)) return [get(row, 'curveChName'), day(row), get(row, 'curveTerm'), get(row, 'curveType'), get(row, 'dataSource')].join('|');
   const identity = code(row) || name(row);
   if (!identity) return '';
+  if (isValuationDataPath(path)) return [identity, day(row), valuationSourceKey(row), valuationTypeKey(row)].join('|');
   if (/market-data\/date|rating\/data|implied-rating|default-rate/.test(path)) return [identity, day(row), canonical(get(row, 'ratingInstitutionShortName'))].join('|');
   if (/primary\/data/.test(path)) return [identity, day(row)].join('|');
   return identity;
@@ -183,14 +215,22 @@ export function mergeRows(path, dmRows, qbRows) {
   const output = dmRows.map(row => ({ ...row }));
   const invalid = /basic-info\/info|primary\/data/.test(path) ? ambiguousBasic(qbRows) : new Set();
   const pairs = { cbYtm: 'cbNptm', cbNptm: 'cbYtm', cbYte: 'cbNpte', cbNpte: 'cbYte',
-    csYtm: 'csNptm', csNptm: 'csYtm', csYte: 'csNpte', csNpte: 'csYte' };
+    csYtm: 'csNptm', csNptm: 'csYtm', csYte: 'csNpte', csNpte: 'csYte',
+    valuationYield: 'valuationNetPrice', valuationNetPrice: 'valuationYield' };
+  const valuationData = isValuationDataPath(path);
+  const metaFields = ['securityId', 'secShortName', 'valuationDate', 'ratingDate', 'issueDate', 'dataSource', 'valuationSource', 'valuationType'];
   for (const row of qbRows) {
     if (invalid.has(code(row) || (get(row, 'qbPreIssueCode') ? `pre:${name(row)}` : ''))) continue;
     const key = keyFor(path, row); if (!key) continue;
     let target = output.find(candidate => keyFor(path, candidate) === key);
     // An unrequested alternate date must not supersede any already available DM
     // observation. Keep institution, date, yield and price together.
-    const relatedDm = dmRows.filter(candidate => code(row) ? code(candidate) === code(row) : name(candidate) === name(row));
+    const relatedDm = dmRows.filter(candidate => {
+      if (!(code(row) ? code(candidate) === code(row) : name(candidate) === name(row))) return false;
+      if (!valuationData) return true;
+      return valuationSourceKey(candidate) === valuationSourceKey(row)
+        && valuationTypeKey(candidate) === valuationTypeKey(row);
+    });
     // A pre-issue name is not a formal security identifier. Never fill one
     // issuer's DM row with another issuer's same-name QB issuance evidence.
     if (/basic-info\/info|primary\/data/.test(path) && !code(row)) {
@@ -207,17 +247,17 @@ export function mergeRows(path, dmRows, qbRows) {
     const additional = {};
     for (const field of fieldsOf(row)) {
       if (present(get(target, field))) continue;
-      if (!independentRating && relatedDm.some(candidate => present(get(candidate, field))) && !['securityId', 'secShortName', 'valuationDate', 'ratingDate', 'issueDate', 'dataSource'].includes(field)) continue;
-      if (!independentRating && !target && relatedDm.some(candidate => present(get(candidate, field))) && !['securityId', 'secShortName', 'valuationDate', 'ratingDate'].includes(field)) continue;
+      if (!independentRating && relatedDm.some(candidate => present(get(candidate, field))) && !metaFields.includes(field)) continue;
+      if (!independentRating && !target && relatedDm.some(candidate => present(get(candidate, field))) && !['securityId', 'secShortName', 'valuationDate', 'ratingDate', 'valuationSource', 'valuationType'].includes(field)) continue;
       const partner = pairs[field];
       if (partner && target && present(get(target, partner)) && (!present(get(row, partner)) || Number(get(target, partner)) !== Number(get(row, partner)))) continue;
       additional[field] = row[field];
       if (target && snake(field) !== field && snake(field) in target && !validField(target[snake(field)], field)) additional[snake(field)] = row[field];
     }
-    for (const [price, yieldField] of Object.entries({ cbNptm: 'cbYtm', cbNpte: 'cbYte', csNptm: 'csYtm', csNpte: 'csYte' })) {
+    for (const [price, yieldField] of Object.entries({ cbNptm: 'cbYtm', cbNpte: 'cbYte', csNptm: 'csYtm', csNpte: 'csYte', valuationNetPrice: 'valuationYield' })) {
       if (price in additional && !present(get(target, yieldField)) && !present(additional[yieldField])) delete additional[price];
     }
-    if (!Object.keys(additional).some(field => !['securityId', 'secShortName', 'valuationDate', 'ratingDate', 'issueDate', 'dataSource'].includes(field))) continue;
+    if (!Object.keys(additional).some(field => !metaFields.includes(field))) continue;
     if (!target) { target = {}; output.push(target); }
     const fieldSources = { ...Object.fromEntries(fieldsOf(target).map(field => [field, target._fieldSources?.[field] || 'DM'])),
       ...Object.fromEntries(Object.keys(additional).map(field => [field, 'QB'])) };

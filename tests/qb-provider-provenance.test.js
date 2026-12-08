@@ -51,6 +51,21 @@ test('valuation provider follows the selected institution field and data date', 
   assert.equal(valuation.providerInfo.date, date);
   assert.equal(valuation.date, date);
   assert.equal(valuation.yield, 1.51);
+
+  const dedicatedRow = { securityId: code, valuationSource: '1', valuationDate: date, valuationType: '到期',
+    valuationYield: 1.51, valuationNetPrice: 100.1,
+    _provider: 'DM+QB', _qb: info, _fieldSources: { valuationYield: 'DM', valuationNetPrice: 'QB' } };
+  const dedicatedValuation = matchValuationRows([code], [], [dedicatedRow], date)[code];
+  assert.equal(dedicatedValuation.provider, 'DM+QB');
+  assert.equal(dedicatedValuation.yield, 1.51);
+  assert.equal(dedicatedValuation.netPrice, 100.1);
+
+  const tradeRow = { securityId: code, valuationSource: '1', valuationDate: date, valuationType: '到期',
+    valuationYield: 1.51, _provider: 'QB', _qb: info, _fieldSources: { valuationYield: 'QB' } };
+  const tradeResult = trades.buildResult({ id: 'one', securityId: code, requestedDate: date },
+    { securityId: code, secShortName: '26测试MTN001', bondTypeDesc: '中期票据' }, [tradeRow]);
+  assert.equal(tradeResult.provider, 'DM+QB');
+  assert.deepEqual(tradeResult.fieldSources, { shortName: 'DM', bondType: 'DM', valuationYield: 'QB' });
 });
 
 test('trade result records per-field DM/QB sources and saved ledger round trips keep QB attribution', () => {

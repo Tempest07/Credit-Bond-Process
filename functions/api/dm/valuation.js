@@ -15,13 +15,28 @@ import { requireUser } from "../_auth.js";
 import { withDataSources } from '../qb/fallback.js';
 import { rowProvenance } from '../qb/provenance.js';
 import { qbRateLimitResponse } from '../qb/errors.js';
+import {
+  VALUATION_BATCH_SIZE,
+  VALUATION_DATA_PATH,
+  VALUATION_SOURCE_CHINABOND,
+  VALUATION_SOURCE_CSI,
+  VALUATION_SOURCE_SHCH,
+  VALUATION_YIELD_FIELDS,
+  chunkIds,
+  isDedicatedValuationRow,
+  isNegativeReliability,
+  isPositiveReliability,
+  isValuationStopError,
+  rowValuationSource,
+  rowValuationType,
+  tagValuationRows,
+} from "./_valuation-data.js";
 
 const BASIC_INFO_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/info";
 const OUTSTANDING_BONDS_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/outstanding-bonds";
-const MARKET_DATA_DATE_PATH = "/dm-quant-func-service/api/v1/bond/market-data/date";
 const YIELD_CURVE_PATH = "/dm-quant-func-service/api/v1/bond/yield-curve/data";
 const MAX_MARKET_DATA_SECURITIES = 60;
-const MARKET_DATA_BATCH_SIZE = 5;
+const MARKET_DATA_BATCH_SIZE = VALUATION_BATCH_SIZE;
 const MAX_CURVE_TERMS = 12;
 const DURATION_SLOPE_BP_PER_YEAR = 5;
 const PRIMARY_DURATION_CLUSTER_MIN_ITEMS = 2;
@@ -33,25 +48,10 @@ const MAX_LOCAL_SLOPE_BP_PER_YEAR = 30;
 const OUTLIER_MIN_DISTANCE = 0.08;
 const CURVE_RESIDUAL_OUTLIER_MIN_DISTANCE = 0.05;
 const STANDARD_CURVE_TERMS = [0.25, 0.5, 0.75, 1, 2, 3, 4, 5, 7, 10, 15, 20, 30];
-const DATA_SOURCE_LIST = [1, 3, 4, 7];
 const CHINABOND_CURVE_SOURCE = "18";
 const CURVE_TYPE_YTM = "1";
 const SUPPORTED_CHINABOND_MTN_CURVE_RATINGS = new Set(["AAA+", "AAA", "AAA-", "AA+", "AA", "AA-", "A+", "A", "A-"]);
-const MARKET_DATA_FIELDS = [
-  "securityId",
-  "secShortName",
-  "issuerName",
-  "remainingTenor",
-  "dataSource",
-  "issueDate",
-  "cbReliability",
-  "cbYtm",
-  "cbYte",
-  "csReliability",
-  "csYtm",
-  "csYte",
-  "spiderYield",
-];
+const PRIMARY_VALUATION_SOURCES = [VALUATION_SOURCE_CHINABOND, VALUATION_SOURCE_CSI];
 
 // Model evidence deliberately bypasses mechanical adjustment, weighting and the five-bond cluster.
 export async function collectModelValuationEvidence(dm, input, { now = new Date() } = {}) {
@@ -102,7 +102,7 @@ export async function collectModelValuationEvidence(dm, input, { now = new Date(
     if (!curve.nodes.length) { curve = null; curveWarning = '所选估值日无可用曲线节点'; }
     } catch { curveWarning = '评级曲线未取得，本次材料不含曲线'; }
   }
-  return withDataSources({ source: 'DM market-data/date', sample: false, collectedAt: now.toISOString(), requestedDate, valuationDate: actualDate,
+  return withDataSources({ source: 'DM bond/valuation/data', sample: false, collectedAt: now.toISOString(), requestedDate, valuationDate: actualDate,
     target, targets: targets.map(t => ({ ...t, candidateSecurityIds: candidates.filter(c => profilesAreComparable(t.profile, c.profile)).map(c => c.securityId) })),
     candidates, excluded, curve, warnings: [curveWarning, eligible.length > universe.length ? `候选${eligible.length}只，按期限接近度查询前${universe.length}只` : '', actualDate && actualDate !== requestedDate ? '最新可用估值日早于请求日' : ''].filter(Boolean),
     counts: { outstanding: outstanding.rows.length, eligible: eligible.length, queried: universe.length, priced: candidates.length } }, dm);
@@ -216,7 +216,7 @@ export async function onRequestGet(context) {
 
     return json(withDataSources({
       ok: true,
-      source: "DM market-data/date",
+      source: "DM bond/valuation/data",
       query: { issuerName, societyCode, durationText, offeringType, shortName, impliedRating, valuationDate },
       valuationDate,
       actualValuationDate,
@@ -326,39 +326,85 @@ async function lookupMarketDataRows(dm, securityIds, valuationDate) {
   const rows = [];
   const diagnostic = { primaryRequests: 0, fallbackRequests: 0, fallbackSecurities: 0, fallbackErrors: 0 };
   const uniqueIds = [...new Set(securityIds.map(normalizeSecurityId).filter(Boolean))].slice(0, MAX_MARKET_DATA_SECURITIES);
-  for (let index = 0; index < uniqueIds.length; index += MARKET_DATA_BATCH_SIZE) {
-    const securityIdList = uniqueIds.slice(index, index + MARKET_DATA_BATCH_SIZE);
-    const request = {
-      securityIdList,
-      dataSourceList: DATA_SOURCE_LIST,
-      startDate: offsetIsoDate(valuationDate, -MARKET_DATA_LOOKBACK_DAYS),
-      endDate: valuationDate,
-      fieldNames: MARKET_DATA_FIELDS,
-    };
-    const raw = await dm.post(MARKET_DATA_DATE_PATH, request);
-    diagnostic.primaryRequests += 1;
-    const primaryRows = rowsFromDm(raw).map(normalizeMarketDataObservationRow);
-    rows.push(...primaryRows);
+  const startDate = offsetIsoDate(valuationDate, -MARKET_DATA_LOOKBACK_DAYS);
+  for (const securityIdList of chunkIds(uniqueIds, MARKET_DATA_BATCH_SIZE)) {
+    const settled = await Promise.allSettled(PRIMARY_VALUATION_SOURCES.map((valuationSource) => {
+      diagnostic.primaryRequests += 1;
+      return dm.post(VALUATION_DATA_PATH, {
+        securityIdList,
+        valuationSource,
+        startDate,
+        endDate: valuationDate,
+        fieldNames: VALUATION_YIELD_FIELDS,
+      });
+    }));
+    const stop = settled.find((item) => item.status === "rejected" && isValuationStopError(item.reason));
+    if (stop) throw stop.reason;
 
-    const pricedIds = new Set(primaryRows
+    let fulfilledCount = 0;
+    let firstError = null;
+    const batchRows = [];
+    for (let index = 0; index < settled.length; index += 1) {
+      const item = settled[index];
+      const valuationSource = PRIMARY_VALUATION_SOURCES[index];
+      if (item.status !== "fulfilled") {
+        if (!firstError) firstError = item.reason;
+        continue;
+      }
+      fulfilledCount += 1;
+      const sourceRows = tagValuationRows(rowsFromDm(item.value), valuationSource).map(normalizeMarketDataObservationRow);
+      batchRows.push(...sourceRows);
+      rows.push(...sourceRows);
+
+      const returnedIds = new Set(sourceRows
+        .map((row) => normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"])))
+        .filter(Boolean));
+      const pricedIds = new Set(sourceRows
+        .filter((row) => marketRowValuationDate(row) && marketRowHasUsableValuation(row))
+        .map((row) => normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"])))
+        .filter(Boolean));
+      const fallbackIds = securityIdList.filter((securityId) => returnedIds.has(securityId) && !pricedIds.has(securityId));
+      if (!fallbackIds.length) continue;
+
+      diagnostic.fallbackRequests += 1;
+      diagnostic.fallbackSecurities += fallbackIds.length;
+      try {
+        const fallbackRaw = await dm.post(VALUATION_DATA_PATH, {
+          securityIdList: fallbackIds,
+          valuationSource,
+          startDate,
+          endDate: valuationDate,
+        });
+        const fallbackRows = tagValuationRows(rowsFromDm(fallbackRaw), valuationSource).map(normalizeMarketDataObservationRow);
+        batchRows.push(...fallbackRows);
+        rows.push(...fallbackRows);
+      } catch (error) {
+        if (isValuationStopError(error)) throw error;
+        diagnostic.fallbackErrors += 1;
+      }
+    }
+    if (fulfilledCount === 0 && firstError) throw firstError;
+
+    const allPricedIds = new Set(batchRows
       .filter((row) => marketRowValuationDate(row) && marketRowHasUsableValuation(row))
       .map((row) => normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"])))
       .filter(Boolean));
-    const fallbackIds = securityIdList.filter((securityId) => !pricedIds.has(securityId));
-    if (!fallbackIds.length) continue;
-
-    diagnostic.fallbackRequests += 1;
-    diagnostic.fallbackSecurities += fallbackIds.length;
-    try {
-      const fallbackRaw = await dm.post(MARKET_DATA_DATE_PATH, {
-        securityIdList: fallbackIds,
-        dataSourceList: DATA_SOURCE_LIST,
-        startDate: request.startDate,
-        endDate: request.endDate,
-      });
-      rows.push(...rowsFromDm(fallbackRaw).map(normalizeMarketDataObservationRow));
-    } catch {
-      diagnostic.fallbackErrors += 1;
+    const shchIds = securityIdList.filter((securityId) => !allPricedIds.has(securityId));
+    if (shchIds.length) {
+      try {
+        const shchRaw = await dm.post(VALUATION_DATA_PATH, {
+          securityIdList: shchIds,
+          valuationSource: VALUATION_SOURCE_SHCH,
+          startDate,
+          endDate: valuationDate,
+          fieldNames: VALUATION_YIELD_FIELDS,
+        });
+        rows.push(...tagValuationRows(rowsFromDm(shchRaw), VALUATION_SOURCE_SHCH).map(normalizeMarketDataObservationRow));
+      } catch (error) {
+        if (error?.status === 429 || error?.code === "qb_rate_limited" || error?.name === "AbortError" || error?.name === "TimeoutError") {
+          throw error;
+        }
+      }
     }
   }
   return { rows, diagnostic };
@@ -1000,10 +1046,36 @@ function itemAbsoluteGap(item) {
   return Number.isFinite(item.absoluteGapYears) ? item.absoluteGapYears : Math.abs(item.durationGapYears || 0);
 }
 
+function dedicatedSourceDescriptor(sourceCode, groupKey) {
+  if (sourceCode === VALUATION_SOURCE_CHINABOND) {
+    return groupKey === "yte"
+      ? { source: "中债行权估值", sourceField: "cbYte", priority: 0 }
+      : { source: "中债到期估值", sourceField: "cbYtm", priority: 0 };
+  }
+  if (sourceCode === VALUATION_SOURCE_CSI) {
+    return groupKey === "yte"
+      ? { source: "中证行权估值", sourceField: "csYte", priority: 1 }
+      : { source: "中证到期估值", sourceField: "csYtm", priority: 1 };
+  }
+  if (sourceCode === VALUATION_SOURCE_SHCH) {
+    return groupKey === "yte"
+      ? { source: "上清所行权估值", sourceField: "shchYte", priority: 2 }
+      : { source: "上清所到期估值", sourceField: "spiderYield", priority: 2 };
+  }
+  return null;
+}
+
 function pickDmValuationRate(rows, preferExercise, valuationDate = "", requestedDate = valuationDate) {
   const actualDate = valuationDate || latestValuationDate(rows, requestedDate);
   if (!actualDate) return null;
   const sameDateRows = rows.filter((row) => marketRowValuationDate(row) === actualDate);
+  const explicitDedicatedSources = new Set();
+  for (const row of sameDateRows) {
+    if (!isDedicatedValuationRow(row)) continue;
+    const sourceCode = rowValuationSource(row);
+    const type = rowValuationType(row);
+    if (sourceCode && (type === "exercise" || type === "maturity")) explicitDedicatedSources.add(sourceCode);
+  }
   const descriptors = {
     yte: [
       { keys: ["cb_yte", "cbYte", "cb_yield_to_exercise", "cbYieldToExercise"], source: "中债行权估值", sourceField: "cbYte", reliabilityKeys: ["cb_reliability", "cbReliability"], priority: 0 },
@@ -1022,8 +1094,36 @@ function pickDmValuationRate(rows, preferExercise, valuationDate = "", requested
 
   for (const group of groups) {
     const observations = [];
+    for (const row of sameDateRows) {
+      if (!isDedicatedValuationRow(row)) continue;
+      const sourceCode = rowValuationSource(row);
+      if (!sourceCode) continue;
+      const type = rowValuationType(row);
+      if (type === "unknown") continue;
+      const rowGroupKey = type === "exercise" ? "yte"
+        : type === "maturity" ? "ytm"
+        : (!preferExercise && !explicitDedicatedSources.has(sourceCode)) ? "ytm"
+        : "";
+      if (rowGroupKey !== group.key) continue;
+      const descriptor = dedicatedSourceDescriptor(sourceCode, group.key);
+      if (!descriptor) continue;
+      const rate = numberFromRow(row, ["valuation_yield", "valuationYield"]);
+      if (!Number.isFinite(rate) || rate <= 0 || rate > 50) continue;
+      const reliability = pickFirstString(row, ["reliability"]);
+      const reliabilityWeight = valuationReliabilityWeight(reliability, descriptor.sourceField);
+      if (reliabilityWeight <= 0) continue;
+      observations.push({
+        ...descriptor,
+        ...rowProvenance(row, ["valuationYield", "valuation_yield"]),
+        rate,
+        reliability,
+        reliabilityWeight,
+        dataSource: String(sourceCode),
+      });
+    }
     for (const descriptor of descriptors[group.key]) {
       for (const row of sameDateRows) {
+        if (isDedicatedValuationRow(row)) continue;
         const rate = numberFromRow(row, descriptor.keys);
         if (!Number.isFinite(rate) || rate <= 0 || rate > 50) continue;
         const reliability = pickFirstString(row, descriptor.reliabilityKeys);
@@ -1070,9 +1170,9 @@ function pickDmValuationRate(rows, preferExercise, valuationDate = "", requested
 
 function valuationReliabilityWeight(reliability, sourceField = "") {
   const text = String(reliability || "").trim();
-  if (/不推荐|异常|无效|待核实|不可用/.test(text)) return 0;
-  if (/强推荐|推荐|高|可靠|优/.test(text)) return 1;
-  if (!text) return sourceField === "spiderYield" ? 0.65 : 0.8;
+  if (isNegativeReliability(text)) return 0;
+  if (isPositiveReliability(text)) return 1;
+  if (!text) return sourceField === "spiderYield" || sourceField === "shchYte" ? 0.65 : 0.8;
   return 0.7;
 }
 
@@ -1092,6 +1192,7 @@ function marketRowValuationDate(row) {
 
 function normalizeMarketDataObservationRow(row) {
   if (!row || typeof row !== "object") return row;
+  if (isDedicatedValuationRow(row)) return row;
   const valuationDate = pickFirstDateString(row, ["valuation_date", "valuationDate", "issue_date", "issueDate"]);
   if (!valuationDate || row.valuation_date || row.valuationDate) return row;
   return { ...row, valuation_date: valuationDate };
@@ -1145,6 +1246,16 @@ function commonValuationDateForCandidates(candidates, marketRowsBySecurityId, re
 }
 
 function marketRowHasUsableValuation(row) {
+  if (isDedicatedValuationRow(row)) {
+    const sourceCode = rowValuationSource(row);
+    if (!sourceCode || rowValuationType(row) === "unknown") return false;
+    const rate = numberFromRow(row, ["valuation_yield", "valuationYield"]);
+    const sourceField = sourceCode === VALUATION_SOURCE_SHCH ? "spiderYield" : "";
+    return Number.isFinite(rate)
+      && rate > 0
+      && rate <= 50
+      && valuationReliabilityWeight(pickFirstString(row, ["reliability"]), sourceField) > 0;
+  }
   const checks = [
     [["cb_yte", "cbYte", "cb_yield_to_exercise", "cbYieldToExercise"], ["cb_reliability", "cbReliability"], "cbYte"],
     [["cb_ytm", "cbYtm", "cb_yield_to_maturity", "cbYieldToMaturity", "cb_yield", "cbYield"], ["cb_reliability", "cbReliability"], "cbYtm"],
@@ -1177,7 +1288,7 @@ function noComparablePayload({ issuerName, durationText, valuationDate, reason, 
     ok: false,
     reason,
     hint,
-    source: "DM market-data/date",
+    source: "DM bond/valuation/data",
     query: { issuerName, durationText, valuationDate },
     valuationDate,
     trancheSuggestions: [],

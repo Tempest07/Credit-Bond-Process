@@ -175,6 +175,53 @@ test('multi-tranche inquiry ranges keep their own provider instead of assigning 
   assert.equal(context.buildProjectDmRecognitionMarks(patch)['inquiryRanges.1.low'].source, 'dm');
 });
 
+test('QB dual-tranche lookup normalizes 5Y+2Y tenor and shows combined summary in assist headline', () => {
+  const context = projectHarness();
+  const payload = {
+    ok: true,
+    source: 'QB',
+    query: { shortName: '26华远陆港MTN004A/B' },
+    normalized: {
+      shortName: '26华远陆港MTN004A',
+      fullName: '华远国际陆港集团有限公司2026年度第四期中期票据(品种一)',
+      issuerName: '华远国际陆港集团有限公司',
+      durationText: '5Y+2Y',
+      issueScaleYi: 4.5,
+      inquiryRange: '1.5-2.03',
+    },
+    issueGroup: {
+      source: 'dm',
+      provider: 'QB',
+      tranches: [
+        { shortName: '26华远陆港MTN004A', fullName: '华远国际陆港集团有限公司2026年度第四期中期票据(品种一)', tenor: '5Y+2Y', planScale: 4.5, inquiryRange: '1.5-2.03', status: 'unknown', source: 'dm', provider: 'QB' },
+        { shortName: '26华远陆港MTN004B', fullName: '华远国际陆港集团有限公司2026年度第四期中期票据(品种二)', tenor: '7Y', planScale: 4.5, inquiryRange: '1.7-2.18', status: 'unknown', source: 'dm', provider: 'QB' },
+      ],
+    },
+  };
+  const patch = context.projectPatchFromDmLookup(payload);
+  assert.equal(patch.shortName, '26华远陆港MTN004A/B');
+  assert.deepEqual([...patch.shortNames], ['26华远陆港MTN004A', '26华远陆港MTN004B']);
+  assert.equal(patch.durationText, '5+2/7Y');
+  assert.deepEqual([...patch.durationParts], ['5+2Y', '7Y']);
+  assert.equal(patch.durationDays, 7 * 365);
+  assert.equal(patch.issueScale, 9);
+
+  const output = { hidden: true, innerHTML: '' };
+  Object.assign(context, {
+    $: selector => selector === '#projectDmAssist' ? output : null,
+    escapeHtml: value => String(value ?? ''),
+    formatNumber: value => String(value),
+    dmPayloadSourceLabel: () => 'QB',
+    renderProjectDmIssueGroup: () => '',
+  });
+  load(context, ['renderProjectDmAssist']);
+  context.renderProjectDmAssist(payload);
+  assert.match(output.innerHTML, /26华远陆港MTN004A\/B/);
+  assert.match(output.innerHTML, /期限 5\+2\/7Y/);
+  assert.match(output.innerHTML, /规模 9亿/);
+  assert.match(output.innerHTML, /区间 1\.5-2\.03 \/ 1\.7-2\.18/);
+});
+
 test('secondary summaries show business counts while leaving legacy and actual source metadata intact', () => {
   for (const name of ['updateSecondaryPendingControls', 'updateSecondaryLedgerControls']) {
     for (const [rows, expected] of [

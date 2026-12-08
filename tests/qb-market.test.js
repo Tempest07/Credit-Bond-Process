@@ -218,3 +218,30 @@ test('QB CDC valuation paginates when page 1 is full', async () => {
   assert.equal(rows.length, 2);
   assert.equal(rows.find(r => r.securityId === code2).cbYtm, 1.75);
 });
+
+test('QB dedicated bond/valuation/data adapter maps CDC, CSI and declines SHCH with zero calls', async () => {
+  const VALUATION = '/dm-quant-func-service/api/v1/bond/valuation/data';
+  const shchQb = client(() => { throw new Error('must not query for SHCH'); });
+  assert.deepEqual(await marketFallback(VALUATION, { securityIdList: [code], valuationSource: 3, startDate: today, endDate: today }, shchQb), []);
+  assert.equal(shchQb.calls.length, 0);
+
+  const cdcQb = client(() => [
+    cdc({ optionflag: '到期', val_yield: 1.9, val_clean_price: 98.8, credibility: '可信' }),
+    cdc({ optionflag: '行权', val_yield: 1.5, val_clean_price: 100.2, credibility: '推荐' }),
+  ], [[code, { qbOptionTypeCode: 'PUT' }]]);
+  const cdcRows = await marketFallback(VALUATION, { securityIdList: [code], valuationSource: 1, startDate: today, endDate: today }, cdcQb);
+  assert.equal(cdcRows.length, 2);
+  const maturity = cdcRows.find(r => r.valuationType === '到期');
+  const exercise = cdcRows.find(r => r.valuationType === '行权');
+  assert.deepEqual([maturity.valuationSource, maturity.valuationYield, maturity.valuationNetPrice, maturity.reliability], ['1', 1.9, 98.8, '可信']);
+  assert.deepEqual([exercise.valuationSource, exercise.valuationYield, exercise.valuationNetPrice, exercise.reliability], ['1', 1.5, 100.2, '推荐']);
+  assert.equal(exercise._qb.units.valuationYield, '%');
+  assert.equal(exercise._qb.units.valuationNetPrice, '元');
+
+  const csiQb = client(() => [csi({ yld_to_exercise: 1.7, clean_price_exercise: 100.3, recommendation: '1' })]);
+  const csiRows = await marketFallback(VALUATION, { securityIdList: ['246018.SH'], valuationSource: 2, startDate: today, endDate: today }, csiQb);
+  assert.equal(csiRows.length, 2);
+  assert.equal(csiRows.find(r => r.valuationType === '行权').reliability, '推荐');
+  assert.equal(csiRows.find(r => r.valuationType === '到期').reliability, '');
+  assert.equal(csiRows.find(r => r.valuationType === '到期').valuationYield, 1.9);
+});

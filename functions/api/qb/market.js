@@ -1,4 +1,10 @@
 import { isQbStopError } from './client.js';
+import {
+  VALUATION_DATA_PATH,
+  VALUATION_SOURCE_CHINABOND,
+  VALUATION_SOURCE_CSI,
+  parseValuationSource,
+} from '../dm/_valuation-data.js';
 
 const MARKET = '/dm-quant-func-service/api/v1/bond/market-data/date';
 const COMPANY = '/dm-quant-func-service/api/v1/company/basic-info/info';
@@ -22,14 +28,15 @@ function shift(day, amount) { const value=new Date(day+'T00:00:00Z');value.setUT
 function meta(client, apiNames, day, fieldMap) {
   const units={};
   for(const field of Object.keys(fieldMap)){
-    if(/^(?:cb|cs)Yt[me]$/.test(field)||field==='couponRate'||field==='subscribeRate')units[field]='%';
-    if(/^(?:cb|cs)Npt[me]$/.test(field))units[field]='元';
+    if(/^(?:cb|cs)Yt[me]$/.test(field)||field==='couponRate'||field==='subscribeRate'||field==='valuationYield')units[field]='%';
+    if(/^(?:cb|cs)Npt[me]$/.test(field)||field==='valuationNetPrice')units[field]='元';
   }
   return { apiNames, date:day, fetchedAt:client.fetchedAt, fieldMap, units };
 }
 
 export async function marketFallback(path, input, client) {
   if (path === MARKET) return valuations(input, client);
+  if (path === VALUATION_DATA_PATH) return dedicatedValuations(input, client);
   if (path === COMPANY) {
     const names=list(input.comFullNameList || input.comChiNameList).slice(0,5), rows=[];
     for (const name of names) {
@@ -149,6 +156,132 @@ async function valuations(input, client) {
   return output;
 }
 
+async function dedicatedValuations(input, client) {
+  const codes=[...new Set(list(input.securityIdList).map(fullCode).filter(Boolean))];
+  if(codes.length>20||!codes.length)return [];
+  if(input.endDate&&!date(input.endDate)||input.startDate&&!date(input.startDate))return [];
+  const end=date(input.endDate||input.startDate)||client.today;
+  const start=date(input.startDate)||end;
+  if(end>client.today||start>end)return [];
+  const source=parseValuationSource(input.valuationSource??input.valuation_source);
+  if(source!==VALUATION_SOURCE_CHINABOND&&source!==VALUATION_SOURCE_CSI)return [];
+  client.scope||={};
+  client.scope.basicByCode||=new Map();
+  if(source===VALUATION_SOURCE_CHINABOND)await fillOptionClassification(codes,client);
+  const output=[], done=new Set();
+  let failure=null;
+  for(let offset=0;offset<8;offset++) {
+    const day=shift(end,-offset);if(day<start)break;
+    if(source===VALUATION_SOURCE_CHINABOND){
+      const remaining=codes.filter(code=>!done.has(code));if(!remaining.length)break;
+      try {
+        const rows=await queryPaged(client,'cdcBondValuation',{bond_code_par:remaining.join(','),date:day},100,5);
+        const grouped=new Map();
+        for(const row of rows){
+          const code=fullCode(row.sec_code);if(!remaining.includes(code)||date(row.valuate_date)!==day)continue;
+          const venue={IB:'CIB',SH:'SSE',SZ:'SZE',BJ:'BSE'}[code.split('.')[1]];
+          if(row.listed_market&&row.listed_market!==venue)continue;
+          if(String(row.val_type??'')!=='1')continue;
+          if(!grouped.has(code))grouped.set(code,[]);grouped.get(code).push(row);
+        }
+        for(const [code,values] of grouped){
+          const basic=client.scope.basicByCode.get(code)||{};
+          const ordinary=basic.qbOptionTypeCode==='NON'
+            && basic.qbIsPerpetualBond!=='Y' && basic.qbEmbeddedOption!=='Y'
+            && !basic.nextOptionDate
+            && !/[+]|永续|回售|赎回|含权|可续期/.test([basic.bondMatu,basic.qbTermStructure,basic.specialItem].filter(Boolean).join(' '));
+          const maturity=pickCdc(values.filter(row=>row.optionflag==='到期'||(!row.optionflag&&ordinary)));
+          const exercise=pickCdc(values.filter(row=>row.optionflag==='行权'));
+          if(!maturity&&!exercise)continue;
+          if(maturity){
+            output.push({
+              securityId:code, secShortName:values[0].sec_short_name, valuationSource:'1', valuationDate:day,
+              valuationType:'到期', reliability:maturity.credibility||'',
+              valuationYield:number(maturity.val_yield), valuationNetPrice:number(maturity.val_clean_price),
+              _qb:meta(client,['cdcBondValuation'],day,{
+                valuationYield:'val_yield(optionflag=到期或已确认无含权)',
+                valuationNetPrice:'val_clean_price(optionflag=到期或已确认无含权)',
+              }),
+            });
+          }
+          if(exercise){
+            output.push({
+              securityId:code, secShortName:values[0].sec_short_name, valuationSource:'1', valuationDate:day,
+              valuationType:'行权', reliability:exercise.credibility||'',
+              valuationYield:number(exercise.val_yield), valuationNetPrice:number(exercise.val_clean_price),
+              _qb:meta(client,['cdcBondValuation'],day,{
+                valuationYield:'val_yield(optionflag=行权)',
+                valuationNetPrice:'val_clean_price(optionflag=行权)',
+              }),
+            });
+          }
+          done.add(code);
+        }
+      } catch (error) {
+        if(error?.status===429||isQbStopError(error))throw error;
+        failure={institution:'CDC',apiName:'cdcBondValuation',date:day,error};
+        break;
+      }
+      if(codes.every(code=>done.has(code)))break;
+    } else {
+      const tasks=[];
+      for(const venue of ['IB','SH','SZ']){
+        const group=codes.filter(code=>code.endsWith('.'+venue)&&!done.has(code));if(!group.length)continue;
+        tasks.push((async()=>{
+          const field={IB:'interbank_code',SH:'shh_code',SZ:'shz_code'}[venue];
+          const rows=await client.query('csiBondValuation',{valuate_date_start:day,valuate_date_end:day,[field]:group.map(code=>code.split('.')[0]).join(','),val_type:'1',page:1,pageSize:Math.min(100,group.length*3)});
+          for(const code of group){
+            const candidates=rows.filter(row=>String(row[field]||'')===code.split('.')[0]&&date(row.valuate_date)===day&&String(row.val_type??'')==='1');
+            if(!candidates.length)continue;
+            const pairFields=['yld_to_maturity','yld_to_exercise','clean_price_maturity','clean_price_exercise','recommendation'];
+            if(candidates.some(row=>pairFields.some(f=>number(row[f])!==number(candidates[0][f]))))continue;
+            const item=candidates[0],ytm=number(item.yld_to_maturity),yte=number(item.yld_to_exercise);
+            if(ytm===null&&yte===null)continue;
+            const rec=item.recommendation;
+            if(ytm!==null){
+              output.push({
+                securityId:code, valuationSource:'2', valuationDate:day, valuationType:'到期',
+                reliability:rec==='2'||rec===2?'推荐':'',
+                valuationYield:ytm, valuationNetPrice:number(item.clean_price_maturity),
+                _qb:meta(client,['csiBondValuation'],day,{valuationYield:'yld_to_maturity',valuationNetPrice:'clean_price_maturity'}),
+              });
+            }
+            if(yte!==null){
+              output.push({
+                securityId:code, valuationSource:'2', valuationDate:day, valuationType:'行权',
+                reliability:rec==='1'||rec===1?'推荐':'',
+                valuationYield:yte, valuationNetPrice:number(item.clean_price_exercise),
+                _qb:meta(client,['csiBondValuation'],day,{valuationYield:'yld_to_exercise',valuationNetPrice:'clean_price_exercise'}),
+              });
+            }
+            done.add(code);
+          }
+        })());
+      }
+      if(!tasks.length)break;
+      const settled=await Promise.allSettled(tasks);
+      const stopped=settled.find(r=>r.status==='rejected'&&r.reason?.status===429)
+        ||settled.find(r=>r.status==='rejected'&&isQbStopError(r.reason));
+      if(stopped)throw stopped.reason;
+      const rejected=settled.find(r=>r.status==='rejected');
+      if(rejected){
+        failure={institution:'CSI',apiName:'csiBondValuation',date:day,error:rejected.reason};
+        break;
+      }
+      if(codes.filter(code=>!code.endsWith('.BJ')).every(code=>done.has(code)))break;
+    }
+  }
+  if(!output.length&&failure)throw failure.error;
+  if(failure){
+    const failedCodes=codes.filter(code=>!done.has(code)&&(failure.institution!=='CSI'||!code.endsWith('.BJ')));
+    if(failedCodes.length){
+      const failedInstitutions=[{institution:failure.institution,apiName:failure.apiName,date:failure.date,errorCode:'qb_upstream_failed',securityIdList:failedCodes}];
+      for(const row of output)row._qb={...row._qb,failedInstitutions};
+    }
+  }
+  return output;
+}
+
 function pickCdc(rows){
   const sorted=rows.filter(row=>number(row.val_yield)!==null).sort((a,b)=>(b.credibility==='推荐')-(a.credibility==='推荐'));
   if(!sorted.length)return null;
@@ -185,8 +318,22 @@ async function fillOptionClassification(codes,client){
   }
 }
 
+function siblingTrancheNames(value){
+  const text=String(value||'').trim();
+  const label=text.match(/(\([^()]*\)|（[^（）]*）)$/)?.[1]||'';
+  const core=label?text.slice(0,-label.length):text;
+  const match=core.match(/^(.+(?:MTN|PPN|PRN)\d{3})([AB])$/i);
+  if(!match)return [text];
+  const sibling=match[2].toUpperCase()==='A'?'B':'A';
+  return [text,`${match[1]}${sibling}${label}`];
+}
+
 async function primary(input,client){
-  const names=[...new Set([...list(input.secShortNameList),...(client.scope?.names||[])])].slice(0,20),rows=[];
+  const explicitNames=list(input.secShortNameList);
+  const scopeNames=explicitNames.length
+    ?explicitNames
+    :[...(client.scope?.names||[])].flatMap(value=>input.issuerFullName?siblingTrancheNames(value):[value]);
+  const names=[...new Set([...explicitNames,...scopeNames])].slice(0,20),rows=[];
   if(!names.length)return [];
   const start=date(input.startDate),end=date(input.endDate)||client.today;
   for(const name of names){
