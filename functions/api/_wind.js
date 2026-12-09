@@ -11,6 +11,9 @@ export async function lookupWindImpliedRating(env = {}, {
   securityId = "",
   shortName = "",
   fetchImpl = globalThis.fetch,
+  signal,
+  initTimeoutMs = 5_000,
+  callTimeoutMs = 8_000,
 } = {}) {
   const apiKey = String(env.WIND_API_KEY || "").trim();
   const target = String(securityId || shortName || "").replace(/\s+/g, "").trim();
@@ -25,13 +28,13 @@ export async function lookupWindImpliedRating(env = {}, {
         name: "credit-bond-process",
         version: WIND_CLIENT_VERSION,
       },
-    }, { fetchImpl, timeoutMs: 30_000 });
+    }, { fetchImpl, timeoutMs: initTimeoutMs, signal });
 
     const result = await windMcpRequest(apiKey, "tools/call", {
       name: WIND_TOOL_NAME,
       arguments: { question: `${target}中债隐含评级` },
       _meta: { clientVersion: WIND_CLIENT_VERSION },
-    }, { fetchImpl, timeoutMs: 60_000 });
+    }, { fetchImpl, timeoutMs: callTimeoutMs, signal });
 
     const rows = windRowsFromMcpResult(result);
     const matched = bestWindImpliedRatingRow(rows, { securityId, shortName });
@@ -60,7 +63,9 @@ export async function lookupWindImpliedRating(env = {}, {
   }
 }
 
-async function windMcpRequest(apiKey, method, params, { fetchImpl, timeoutMs }) {
+async function windMcpRequest(apiKey, method, params, { fetchImpl, timeoutMs, signal }) {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   const response = await fetchImpl(WIND_ANALYTICS_ENDPOINT, {
     method: "POST",
     headers: {
@@ -74,7 +79,7 @@ async function windMcpRequest(apiKey, method, params, { fetchImpl, timeoutMs }) 
       method,
       params,
     }),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: requestSignal,
   });
 
   const declaredLength = Number(response.headers.get("content-length"));

@@ -1,10 +1,12 @@
+import { defaultEdgeCache, readQbEdgeCache, writeQbEdgeCache } from './edge-cache.js';
+
 const ORIGIN = 'https://data-api.qeubee.cn';
 const PREFIX = '/sumscope/common/api/';
 const ALLOWED = new Set(['bondDimInfo', 'creditBondIssueInfo', 'issuerInfo', 'activeBondInfoByIssuer',
   'bondRatingLatest', 'institutionRating', 'cdcBondValuation', 'csiBondValuation', 'cdcCurveDictNew', 'cdcYieldCurveHis', 'cdcYieldCurveYtd']);
 const MAX_BYTES = 1500000;
 
-export function createQbClient(env, { signal, deadline = Date.now() + 28000 } = {}) {
+export function createQbClient(env, { signal, deadline = Date.now() + 28000, edgeCache = defaultEdgeCache(), waitUntil } = {}) {
   const cache = new Map(), queue = [];
   let active = 0, calls = 0, blockedError;
   const client = {
@@ -21,12 +23,26 @@ export function createQbClient(env, { signal, deadline = Date.now() + 28000 } = 
       const clean = Object.fromEntries(Object.entries(params).filter(([, value]) => value !== null && value !== undefined && value !== ''));
       const key = apiName + JSON.stringify(Object.entries(clean).sort(([a], [b]) => a.localeCompare(b)));
       if (cache.has(key)) return cache.get(key);
-      const pending = run(apiName, clean, options.signal);
+      const pending = queryWithEdgeCache(apiName, clean, options.signal);
       cache.set(key, pending);
       return pending;
     },
   };
   return client;
+
+  async function queryWithEdgeCache(apiName, params, callSignal) {
+    if (edgeCache) {
+      const cached = await readQbEdgeCache(edgeCache, { apiName, params, today: client.today });
+      signal?.throwIfAborted();
+      callSignal?.throwIfAborted();
+      if (cached) return cached;
+    }
+    const rows = await run(apiName, params, callSignal);
+    if (edgeCache && rows.length > 0) {
+      writeQbEdgeCache(edgeCache, { apiName, params, today: client.today, rows, waitUntil });
+    }
+    return rows;
+  }
 
   async function run(apiName, params, callSignal) {
     if (blockedError) throw blockedError;

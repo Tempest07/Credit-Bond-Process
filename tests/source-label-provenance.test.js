@@ -247,3 +247,113 @@ test('secondary summaries show business counts while leaving legacy and actual s
     }
   }
 });
+
+test('Stage 2 enrichment upgrades Stage 1 cloud ratings, recalculates credit ratio, preserves manual edits, and merges guarantor ratings', () => {
+  const context = appliedProjectHarness();
+  const normalizeGuarantee = (input = {}) => ({
+    method: String(input?.method || '').trim(),
+    methodSource: input?.methodSource || '',
+    guarantors: Array.isArray(input?.guarantors) ? input.guarantors.map(g => ({
+      name: String(g?.name || '').trim(),
+      subjectRating: String(g?.subjectRating || '').trim(),
+      ratingAgency: String(g?.ratingAgency || '').trim(),
+      ratingAsOf: String(g?.ratingAsOf || '').trim(),
+      ratingSource: String(g?.ratingSource || '').trim(),
+      source: String(g?.source || '').trim(),
+    })) : [],
+  });
+  const inputs = new Map();
+  const makeInput = (value = '') => ({ value, dataset: {} });
+  inputs.set('[data-project-field="subjectRating"]', makeInput(''));
+  inputs.set('[data-project-field="ratingAgency"]', makeInput(''));
+  inputs.set('[data-project-field="hiddenRating"]', makeInput(''));
+  inputs.set('#briefInput', makeInput(''));
+  Object.assign(context, {
+    normalizeGuaranteeInfo: normalizeGuarantee,
+    $: selector => inputs.get(selector) || null,
+    document: { activeElement: inputs.get('[data-project-field="ratingAgency"]') },
+  });
+  load(context, ['applyDmLookupEnrichmentToCurrentProject']);
+
+  // Stage 1: core fill gets cloud issuer ratings (AAA / 中诚信国际 / AAA -> 30% cap) and unrated guarantor.
+  context.applyDmLookupToCurrentProject({
+    ok: true,
+    stage: 'core',
+    normalized: {
+      shortName: '26测试MTN001',
+      securityId: '102600001.IB',
+      issuerName: '审计合成主体有限公司',
+      durationText: '5年',
+      issueScaleYi: 10,
+      venue: '银行间',
+      offeringType: '公募',
+      guaranteeInfo: {
+        method: '连带责任保证',
+        guarantors: [{ name: '省担保集团有限公司', subjectRating: '', ratingAgency: '', source: 'dm' }],
+      },
+    },
+  });
+  assert.equal(context.project.subjectRating, 'AAA');
+  assert.equal(context.project.hiddenRating, 'AAA');
+  assert.equal(context.project.commonFieldSources.hiddenRating, 'cloud');
+  assert.equal(context.generated.suggestion.suggestedRatio, 30);
+
+  // User manually edits subjectRating & branch AND adds a manual guarantor while Stage 2 is in flight.
+  context.project.branch = '上海分行';
+  context.project.subjectRating = 'AA';
+  context.project.commonFieldSources.subjectRating = 'manual';
+  context.project.guaranteeInfo.guarantors.push({ name: '手动担保公司', subjectRating: 'AA', ratingAgency: '手动机构', source: 'manual' });
+
+  // Stage 2 lands with authoritative QB ratings (subjectRating AA+, ratingAgency 联合资信, hiddenRating AA) + guarantor rating.
+  const updated = context.applyDmLookupEnrichmentToCurrentProject({
+    ok: true,
+    stage: 'enrich',
+    normalized: {
+      shortName: '26测试MTN001',
+      securityId: '102600001.IB',
+      issuerName: '审计合成主体有限公司',
+      subjectRating: 'AA+',
+      ratingAgency: '联合资信',
+      impliedRating: 'AA',
+      impliedRatingAsOf: '2026-12-09',
+      ratingSource: {
+        subjectRating: 'qb-rating-api',
+        ratingAgency: 'qb-rating-api',
+        impliedRating: 'qb-issuer-peer',
+      },
+      guaranteeInfo: {
+        method: '连带责任保证',
+        guarantors: [{
+          name: '省担保集团有限公司',
+          subjectRating: 'AAA',
+          ratingAgency: '中诚信国际',
+          ratingAsOf: '2026-06-01',
+          ratingSource: 'qb-company-rating',
+          source: 'qb',
+        }],
+      },
+    },
+  });
+  assert.equal(updated, true);
+  // Manual edits survive untouched!
+  assert.equal(context.project.branch, '上海分行');
+  assert.equal(context.project.subjectRating, 'AA');
+  assert.equal(context.project.commonFieldSources.subjectRating, 'manual');
+  // Non-manual cloud ratings are upgraded by authoritative QB values & credit ratio drops 30% -> 15%!
+  assert.equal(context.project.ratingAgency, '联合资信');
+  assert.equal(context.project.commonFieldSources.ratingAgency, 'qb');
+  assert.equal(context.project.hiddenRating, 'AA');
+  assert.equal(context.project.hiddenRatingSource, 'qb-issuer-peer');
+  assert.equal(context.project.hiddenRatingAsOf, '2026-12-09');
+  assert.equal(context.projectRecognitionMarks.hiddenRating.source, 'qb');
+  assert.equal(context.generated.suggestion.suggestedRatio, 15);
+  // Surgical DOM update skips focused element (ratingAgency) while updating unfocused input (hiddenRating)
+  assert.equal(inputs.get('[data-project-field="ratingAgency"]').value, '');
+  assert.equal(inputs.get('[data-project-field="hiddenRating"]').value, 'AA');
+  // Guarantor rating upgraded while manually added guarantor survives intact
+  assert.equal(context.project.guaranteeInfo.guarantors.length, 2);
+  assert.equal(context.project.guaranteeInfo.guarantors[0].subjectRating, 'AAA');
+  assert.equal(context.project.guaranteeInfo.guarantors[0].ratingAgency, '中诚信国际');
+  assert.equal(context.project.guaranteeInfo.guarantors[1].name, '手动担保公司');
+  assert.equal(context.project.guaranteeInfo.guarantors[1].source, 'manual');
+});

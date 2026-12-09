@@ -276,3 +276,38 @@ test('auto mode checks full secShortNameList coverage before skipping QB for mis
   assert.ok(qbCalled > 0);
   assert.deepEqual(result.map(row => row.secShortName), ['26华远陆港MTN004A', '26华远陆港MTN004B']);
 });
+
+test('per-request DM transport circuit-breaker skips DM on remaining paths after timeout or 5xx without breaking per-path 429 isolation', async () => {
+  const companyPath = root + 'company/basic-info/info';
+  for (const transportErr of [new DOMException('timed out', 'TimeoutError'), new Error('DM HTTP 502: bad gateway')]) {
+    let dmCalls = 0;
+    const client = createFallbackClient({}, request(), {
+      post: async () => { dmCalls += 1; throw transportErr; },
+    }, {
+      qbClient: qb((api) => api === 'bondDimInfo'
+        ? dimension('bondDimInfo')
+        : api === 'issuerInfo'
+          ? [{ issuer_name: '测试有限公司', province: '北京', city: '北京' }]
+          : []),
+    });
+    const first = await client.post(basic, { securityIdList: [code] });
+    const second = await client.post(companyPath, { comFullNameList: ['测试有限公司'] });
+    assert.equal(dmCalls, 1, `DM should only be attempted once on ${transportErr.message}`);
+    assert.equal(first[0].securityId, code);
+    assert.equal(second[0].comFullName, '测试有限公司');
+  }
+
+  // Per-path entitlement / 429 errors must NOT trip the request-wide transport breaker.
+  let dmCalls = 0;
+  const isolated = createFallbackClient({}, request(), {
+    post: async (path) => {
+      dmCalls += 1;
+      if (path === basic) throw new Error('DM HTTP 429: 无订阅套餐');
+      return [{ comFullName: '测试有限公司' }];
+    },
+  }, { qbClient: qb(dimension) });
+  await isolated.post(basic, { securityIdList: [code] });
+  const companyRes = await isolated.post(companyPath, { comFullNameList: ['测试有限公司'] });
+  assert.equal(dmCalls, 2);
+  assert.equal(companyRes[0].comFullName, '测试有限公司');
+});

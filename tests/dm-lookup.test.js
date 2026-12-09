@@ -3227,3 +3227,229 @@ test("valuation sameSecurity compares normalized securityId first and strips par
   assert.equal(valuationTest.sameSecurity({ securityId: "102600002.IB", shortName: "26测试01" }, { securityId: "102600001.IB", shortName: "26测试01" }), false);
   assert.equal(valuationTest.sameSecurity({ shortName: "26测试01（科创债）" }, { shortName: "26测试01" }), true);
 });
+
+test("DM lookup scope=intake stage=core fast path skips rating APIs and hands off via signed enrichToken to stage=enrich", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  const stage1Calls = [];
+  const stage2Calls = [];
+  let activeCalls = stage1Calls;
+
+  globalThis.fetch = async (url, init) => {
+    const requestUrl = String(url);
+    activeCalls.push(requestUrl);
+    const request = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = [];
+    if (requestUrl.includes("/bond/basic-info/info")) {
+      data = [{
+        sec_short_name: "26速测MTN001",
+        sec_full_name: "速测投资集团有限公司2026年度第一期中期票据",
+        issuer_name: "速测投资集团有限公司",
+        society_code: "91420100123456789A",
+        issue_status_desc: "发行中",
+      }];
+    } else if (requestUrl.includes("/bond/primary/data")) {
+      data = {
+        list: [{
+          sec_short_name: "26速测MTN001",
+          sec_full_name: "速测投资集团有限公司2026年度第一期中期票据",
+          issuer_full_name: "速测投资集团有限公司",
+          bond_issue_tenor: "5Y",
+          plan_issue_amount: 100000,
+          subscribe_rate: "1.80 ~ 2.30",
+          subscribe_date: "2026-12-10",
+          issue_status_desc: "发行中",
+        }],
+      };
+    } else if (requestUrl.includes("/company/basic-info/info")) {
+      data = [{ com_full_name: "速测投资集团有限公司", society_code: "91420100123456789A" }];
+    } else if (requestUrl.includes("/company/rating/data")) {
+      data = [{
+        society_code: "91420100123456789A",
+        com_chi_name: "速测投资集团有限公司",
+        rating_date: "2026-06-18",
+        rating: "AAA",
+        rating_institution_short_name: "中诚信国际",
+        data_source: "外部评级",
+      }];
+    } else if (requestUrl.includes("/bond/basic-info/outstanding-bonds")) {
+      data = {
+        list: [{
+          security_id: "102581111.IB",
+          sec_short_name: "25速测MTN001",
+          issuer_name: "速测投资集团有限公司",
+          bond_issue_tenor: "3Y",
+        }],
+      };
+    } else if (requestUrl.includes("/bond/analysis/implied-rating")) {
+      data = request.securityIdList?.includes("102581111.IB")
+        ? [{ security_id: "102581111.IB", rating_date: "2026-12-09", cb_implied_rating: "AA+" }]
+        : [];
+    } else if (requestUrl.includes("/bond/rating/data")) {
+      data = [];
+    } else if (requestUrl.includes("/bond/default-rate/data")) {
+      throw new Error("scope=intake must skip bond/default-rate/data");
+    }
+    const encrypted = __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret);
+    return new Response(JSON.stringify({ data: encrypted }), { status: 200 });
+  };
+
+  const DB = dmStateDb({
+    user: {
+      data: JSON.stringify({
+        issuers: [{ legalName: "速测投资集团有限公司", subjectRating: "AA+", ratingAgency: "旧评级机构", hiddenRating: "AA" }],
+        projects: [],
+      }),
+    },
+  });
+  const env = { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret, DB };
+
+  try {
+    // Stage 1: core only — skips company, dedicated ratings, outstanding-bonds
+    const res1 = await onRequestGet({
+      env,
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26%E9%80%9F%E6%B5%8BMTN001&scope=intake&stage=core&endDate=2026-12-09", {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(res1.status, 200);
+    const corePayload = await res1.json();
+    assert.equal(corePayload.ok, true);
+    assert.equal(corePayload.stage, "core");
+    assert.equal(corePayload.enrichmentPending, true);
+    assert.ok(corePayload.enrichToken);
+    assert.equal(corePayload.normalized.shortName, "26速测MTN001");
+    assert.equal(corePayload.normalized.issuerName, "速测投资集团有限公司");
+    assert.equal(corePayload.normalized.issueScaleYi, 10);
+    assert.equal(corePayload.normalized.subjectRating, "AA+");
+    assert.equal(corePayload.normalized.ratingSource.subjectRating, "issuer-db");
+    assert.deepEqual(corePayload.fieldCandidates, []);
+    assert.equal(corePayload.raw, null);
+    assert.ok(!stage1Calls.some((u) => u.includes("/company/rating/data") || u.includes("/bond/rating/data") || u.includes("/outstanding-bonds") || u.includes("/company/basic-info/info")));
+
+    // Stage 2: enrich with valid signed X-Bond-Enrich-Token — skips basic-info & primary/data!
+    activeCalls = stage2Calls;
+    const res2 = await onRequestGet({
+      env,
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26%E9%80%9F%E6%B5%8BMTN001&scope=intake&stage=enrich&endDate=2026-12-09", {
+        headers: { Authorization: "Bearer pw", "X-Bond-Enrich-Token": corePayload.enrichToken },
+      }),
+    });
+    assert.equal(res2.status, 200);
+    const enrichPayload = await res2.json();
+    assert.equal(enrichPayload.ok, true);
+    assert.equal(enrichPayload.stage, "enrich");
+    assert.equal(enrichPayload.enrichmentPending, false);
+    assert.equal(enrichPayload.normalized.subjectRating, "AAA");
+    assert.equal(enrichPayload.normalized.ratingAgency, "中诚信国际");
+    assert.equal(enrichPayload.normalized.impliedRating, "AA+");
+    assert.equal(enrichPayload.normalized.ratingSource.subjectRating, "dm-rating-api");
+    assert.equal(enrichPayload.normalized.ratingSource.impliedRating, "dm-issuer-peer");
+    assert.ok(!stage2Calls.some((u) => u.includes("/bond/basic-info/info") || u.includes("/bond/primary/data")));
+    // Only 1 outstanding-bonds call because issuerFullName succeeded (redundant societyCode call skipped!)
+    assert.equal(stage2Calls.filter((u) => u.includes("/bond/basic-info/outstanding-bonds")).length, 1);
+
+    // Tampered / wrong-user / wrong-mode / expired token is rejected safely
+    assert.equal(await __test__.verifyEnrichToken(`${corePayload.enrichToken}x`, env, { uid: "admin", mode: "auto", shortName: "26速测MTN001" }), null);
+    assert.equal(await __test__.verifyEnrichToken(corePayload.enrichToken, env, { uid: "other-user", mode: "auto", shortName: "26速测MTN001" }), null);
+    assert.equal(await __test__.verifyEnrichToken(corePayload.enrichToken, env, { uid: "admin", mode: "qb", shortName: "26速测MTN001" }), null);
+    const expiredToken = await __test__.signEnrichToken({
+      v: 1, exp: Date.now() - 1000, uid: "admin", mode: "auto", query: { shortName: "26速测MTN001", securityId: "", fullName: "" }, core: {},
+    }, env);
+    assert.equal(await __test__.verifyEnrichToken(expiredToken, env, { uid: "admin", mode: "auto", shortName: "26速测MTN001" }), null);
+
+    // Calling stage=enrich with a tampered token falls back to full verification (basic + primary called)
+    const fallbackCalls = [];
+    activeCalls = fallbackCalls;
+    const resFallback = await onRequestGet({
+      env,
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26%E9%80%9F%E6%B5%8BMTN001&scope=intake&stage=enrich&endDate=2026-12-09", {
+        headers: { Authorization: "Bearer pw", "X-Bond-Enrich-Token": "forged.token" },
+      }),
+    });
+    assert.equal(resFallback.status, 200);
+    assert.ok(fallbackCalls.some((u) => u.includes("/bond/basic-info/info")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("uncoded pre-issue bond overlaps companyRating and outstanding peer implied rating concurrently", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  let companyRatingInFlight = false;
+  let overlapped = false;
+  let releaseCompanyRating;
+  const companyRatingGate = new Promise((resolve) => { releaseCompanyRating = resolve; });
+
+  globalThis.fetch = async (url, init) => {
+    const requestUrl = String(url);
+    const request = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = [];
+    if (requestUrl.includes("/bond/basic-info/info")) {
+      data = [{
+        sec_short_name: "26并行MTN001",
+        issuer_name: "并行测试集团有限公司",
+        society_code: "91420100999999999X",
+        issue_status_desc: "发行中",
+      }];
+    } else if (requestUrl.includes("/bond/primary/data")) {
+      data = {
+        list: [{
+          sec_short_name: "26并行MTN001",
+          issuer_full_name: "并行测试集团有限公司",
+          bond_issue_tenor: "3Y",
+          issue_status_desc: "发行中",
+        }],
+      };
+    } else if (requestUrl.includes("/company/basic-info/info")) {
+      data = [{ com_full_name: "并行测试集团有限公司", society_code: "91420100999999999X" }];
+    } else if (requestUrl.includes("/company/rating/data")) {
+      companyRatingInFlight = true;
+      await companyRatingGate;
+      companyRatingInFlight = false;
+      data = [{
+        society_code: "91420100999999999X",
+        com_chi_name: "并行测试集团有限公司",
+        rating_date: "2026-06-01",
+        rating: "AAA",
+        rating_institution_short_name: "中诚信国际",
+      }];
+    } else if (requestUrl.includes("/bond/basic-info/outstanding-bonds")) {
+      if (companyRatingInFlight) overlapped = true;
+      releaseCompanyRating();
+      data = {
+        list: [{
+          security_id: "102580888.IB",
+          sec_short_name: "25并行MTN001",
+          issuer_name: "并行测试集团有限公司",
+          bond_issue_tenor: "3Y",
+        }],
+      };
+    } else if (requestUrl.includes("/bond/analysis/implied-rating")) {
+      data = request.securityIdList?.includes("102580888.IB")
+        ? [{ security_id: "102580888.IB", rating_date: "2026-12-09", cb_implied_rating: "AAA-" }]
+        : [];
+    }
+    const encrypted = __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret);
+    return new Response(JSON.stringify({ data: encrypted }), { status: 200 });
+  };
+
+  try {
+    const response = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret },
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26%E5%B9%B6%E8%A1%8CMTN001&scope=intake&endDate=2026-12-09", {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(overlapped, true, "outstanding-bonds should run concurrently while companyRating is in flight");
+    assert.equal(payload.normalized.subjectRating, "AAA");
+    assert.equal(payload.normalized.ratingAgency, "中诚信国际");
+    assert.equal(payload.normalized.impliedRating, "AAA-");
+  } finally {
+    releaseCompanyRating?.();
+    globalThis.fetch = originalFetch;
+  }
+});

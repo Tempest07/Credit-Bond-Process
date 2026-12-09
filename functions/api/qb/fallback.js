@@ -29,13 +29,26 @@ export function rows(value) {
   return fieldsOf(value).length ? [value] : [];
 }
 
+function isDmTransportFailure(error) {
+  const name = String(error?.name || '');
+  const message = String(error?.message || '');
+  return name === 'TimeoutError'
+    || name === 'AbortError'
+    || /Timeout|timed? ?out|HTTP 5\d\d|fetch failed|network|ECONN|ENOTFOUND|ETIMEDOUT|socket/i.test(message);
+}
+
 // A client and its identity cache belong to one incoming request, never a user-
 // independent Worker global. QB is attempted only after the DM result is known.
-export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs = 4500 } = {}) {
+export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs = 2500, edgeCache, waitUntil } = {}) {
   const mode = resolveDataSourceMode(env, request);
   if (mode === 'dm' || mode !== 'qb' && !env.QB_ACCESS_KEY && !qbClient) return dm;
-  const qb = qbClient || createQbClient(env, { signal: request?.signal });
+  const qb = qbClient || createQbClient(env, {
+    signal: request?.signal,
+    ...(edgeCache !== undefined ? { edgeCache } : {}),
+    ...(waitUntil !== undefined ? { waitUntil } : {}),
+  });
   const used = new Set(), events = [], unavailable = new Map();
+  let dmTransportError = null;
   function remember(input, result = []) {
     for (const target of list(input.securityIdList)) qb.scope.codes.add(canonical(target));
     for (const target of list(input.secShortNameList)) qb.scope.names.add(String(target).trim());
@@ -59,6 +72,7 @@ export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs =
         ? `${path}#${parseValuationSource(input.valuationSource) ?? input.valuationSource}`
         : path;
       if (mode === 'qb') { /* Explicit QB mode never calls DM. */ }
+      else if (dmTransportError) dmError = dmTransportError;
       else if (unavailable.has(unavailableKey)) dmError = unavailable.get(unavailableKey);
       else try {
         const timeout = AbortSignal.timeout(dmTimeoutMs);
@@ -69,7 +83,8 @@ export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs =
       } catch (error) {
         signal?.throwIfAborted();
         dmError = error;
-        if (/HTTP (?:401|403|429)|无订阅|Timeout|timed? ?out|abort/i.test(String(error?.message))) unavailable.set(unavailableKey, error);
+        if (isDmTransportFailure(error)) dmTransportError = error;
+        else if (/HTTP (?:401|403|429)|无订阅/i.test(String(error?.message))) unavailable.set(unavailableKey, error);
       }
       remember(input, dmRows);
       if (!dmError && complete(dmRows, input, path)) return original;

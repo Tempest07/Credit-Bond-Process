@@ -27,39 +27,48 @@ export async function ratingsCurvesFallback(path, input = {}, client) {
 async function companyRatings(input, client, end) {
   const names = list(input.comChiNameList).filter(name => name.length <= 200).slice(0, 5);
   if (!names.length) return [];
-  const start = validDate(input.startDate) || subtractYears(end, 5);
-  if (start > end) return [];
-  const result = [];
-  for (const name of names) {
-    const raw = await pages(client, "institutionRating", {
-      institution_name: name,
-      institution_type: "ISR",
-      rating_date_start: Number(start.replaceAll("-", "")),
-      rating_date_end: Number(end.replaceAll("-", "")),
-    });
-    for (const row of raw) {
-      const date = dataDate(row.rating_date);
-      const agency = text(row.rating_agcy_name);
-      if (identity(row.institution_name) !== identity(name)
-        || !["ISR", "发行人"].includes(text(row.institution_type))
-        || !date || date < start || date > end || !externalRating(row.rate, agency, row.rating_source)) continue;
-      const output = {
-        comChiName: text(row.institution_name),
-        ratingDate: date,
-        rating: text(row.rate),
-        ratingInstitutionShortName: agency,
-        ratingOutlook: text(row.outlook),
-      };
-      // The upstream name lookup is fuzzy; only a registered, exact issuer name
-      // permits carrying the caller's society code into the compatible row.
-      if (list(input.societyCodeList).length === 1 && names.length === 1) output.societyCode = list(input.societyCodeList)[0];
-      result.push(withMeta(output, client, ["institutionRating"], date, {
-        comChiName: "institution_name", ratingDate: "rating_date", rating: "rate",
-        ratingInstitutionShortName: "rating_agcy_name", ratingOutlook: "outlook",
-      }));
+  const explicitStart = validDate(input.startDate);
+  if (explicitStart && explicitStart > end) return [];
+  const windows = explicitStart
+    ? [explicitStart]
+    : [subtractYears(end, 1), subtractYears(end, 5)];
+  const societyCodes = list(input.societyCodeList);
+  const perName = await Promise.all(names.map(async name => {
+    for (const start of windows) {
+      if (start > end) continue;
+      const { rows: raw, truncated } = await pagesWithMeta(client, "institutionRating", {
+        institution_name: name,
+        institution_type: "ISR",
+        rating_date_start: Number(start.replaceAll("-", "")),
+        rating_date_end: Number(end.replaceAll("-", "")),
+      });
+      const matched = [];
+      for (const row of raw) {
+        const date = dataDate(row.rating_date);
+        const agency = text(row.rating_agcy_name);
+        if (identity(row.institution_name) !== identity(name)
+          || !["ISR", "发行人"].includes(text(row.institution_type))
+          || !date || date < start || date > end || !externalRating(row.rate, agency, row.rating_source)) continue;
+        const output = {
+          comChiName: text(row.institution_name),
+          ratingDate: date,
+          rating: text(row.rate),
+          ratingInstitutionShortName: agency,
+          ratingOutlook: text(row.outlook),
+        };
+        // The upstream name lookup is fuzzy; only a registered, exact issuer name
+        // permits carrying the caller's society code into the compatible row.
+        if (societyCodes.length === 1 && names.length === 1) output.societyCode = societyCodes[0];
+        matched.push(withMeta(output, client, ["institutionRating"], date, {
+          comChiName: "institution_name", ratingDate: "rating_date", rating: "rate",
+          ratingInstitutionShortName: "rating_agcy_name", ratingOutlook: "outlook",
+        }));
+      }
+      if (matched.length || truncated || explicitStart) return matched;
     }
-  }
-  return result.sort((a, b) => b.ratingDate.localeCompare(a.ratingDate));
+    return [];
+  }));
+  return perName.flat().sort((a, b) => b.ratingDate.localeCompare(a.ratingDate));
 }
 
 async function bondRatings(input, client, end) {
@@ -88,7 +97,7 @@ async function bondRatings(input, client, end) {
 }
 
 async function impliedRatings(input, client, end) {
-  const codes = list(input.securityIdList).map(securityCode).filter(Boolean).slice(0, 5);
+  const codes = list(input.securityIdList).map(securityCode).filter(Boolean).slice(0, 12);
   if (!codes.length) return [];
   const earliest = validDate(input.startDate) || offset(end, -6);
   const lower = earliest > offset(end, -6) ? earliest : offset(end, -6);
@@ -149,15 +158,19 @@ async function curveRows(input, client, end) {
   });
 }
 
-async function pages(client, api, params, { allowTruncated = false } = {}) {
+async function pagesWithMeta(client, api, params, { allowTruncated = false } = {}) {
   const result = [];
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const rows = await client.query(api, { ...params, page, pageSize: PAGE_SIZE });
     result.push(...rows);
-    if (rows.length < PAGE_SIZE) return result;
+    if (rows.length < PAGE_SIZE) return { rows: result, truncated: false };
   }
   // No arbitrary first-page rating can be called the latest historical rating.
-  return allowTruncated ? result : [];
+  return { rows: allowTruncated ? result : [], truncated: !allowTruncated };
+}
+
+async function pages(client, api, params, { allowTruncated = false } = {}) {
+  return (await pagesWithMeta(client, api, params, { allowTruncated })).rows;
 }
 
 function subtractYears(dateText, years) {

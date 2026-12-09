@@ -169,16 +169,48 @@ test("QB curve normalizes Chinese brackets/fullwidth plus without changing the e
   assert.equal((await ratingsCurvesFallback(curve, curveInput({ curveName: name }), qb)).length, 1);
 });
 
-test("QB ratings clamps Feb 29 leap-day 5-year lookback to Feb 28 and retains collected rows on capped bond rating pages", async () => {
+test("QB ratings clamps Feb 29 leap-day 1-year and 5-year lookbacks to Feb 28 and retains collected rows on capped bond rating pages", async () => {
   const leapClient = {
     calls: [], today: "2028-02-29", fetchedAt: "2028-02-29T05:00:00Z",
     async query(api, params) { this.calls.push({ api, params }); return []; },
   };
   await ratingsCurvesFallback(company, { comChiNameList: ["测试发行人有限公司"], endDate: "2028-02-29" }, leapClient);
-  assert.equal(leapClient.calls[0].params.rating_date_start, 20230228);
+  assert.equal(leapClient.calls.length, 2);
+  assert.equal(leapClient.calls[0].params.rating_date_start, 20270228);
+  assert.equal(leapClient.calls[1].params.rating_date_start, 20230228);
 
   const sample = { bond_code_par: "123456.SH", bond_short_name_cn: "26测试01", bond_ratingdate_latest: "2026-10-21", bond_ratinglevel_latest: "AA+", bond_rating_agcy: "联合资信" };
   const fullBondClient = client(() => Array.from({ length: 200 }, () => sample));
   const bondRows = await ratingsCurvesFallback(bond, { securityIdList: ["123456.SH"] }, fullBondClient);
   assert.equal(bondRows.length, 1000);
+});
+
+test("QB company ratings uses 1-year fast window when recent rating exists and falls back to 5-year window when empty", async () => {
+  const fastClient = client(() => [external({ rating_date: "2026-06-15", rate: "AAA" })]);
+  const fastRows = await ratingsCurvesFallback(company, { comChiNameList: ["测试发行人有限公司"] }, fastClient);
+  assert.equal(fastRows.length, 1);
+  assert.equal(fastClient.calls.length, 1);
+  assert.equal(fastClient.calls[0].params.rating_date_start, 20251022);
+
+  const oldClient = client((_api, params) => params.rating_date_start === 20251022
+    ? []
+    : [external({ rating_date: "2024-06-15", rate: "AA+" })]);
+  const oldRows = await ratingsCurvesFallback(company, { comChiNameList: ["测试发行人有限公司"] }, oldClient);
+  assert.equal(oldRows.length, 1);
+  assert.equal(oldRows[0].rating, "AA+");
+  assert.equal(oldRows[0].ratingDate, "2024-06-15");
+  assert.equal(oldClient.calls.length, 2);
+  assert.equal(oldClient.calls[0].params.rating_date_start, 20251022);
+  assert.equal(oldClient.calls[1].params.rating_date_start, 20211022);
+});
+
+test("QB implied ratings batches up to 12 securities in one cdcBondValuation query", async () => {
+  const codes = Array.from({ length: 12 }, (_, idx) => `${String(102680001 + idx)}.IB`);
+  const qb = client(() => [{ sec_code: codes[11], sec_short_name: "26测试12", valuate_date: "2026-10-22", implied_rating: "AA+" }]);
+  const result = await ratingsCurvesFallback(implied, { securityIdList: codes, startDate: "2026-10-22", endDate: "2026-10-22" }, qb);
+  assert.equal(qb.calls.length, 1);
+  assert.equal(qb.calls[0].params.bond_code_par.split(",").length, 12);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].securityId, codes[11]);
+  assert.equal(result[0].cbImpliedRating, "AA+");
 });

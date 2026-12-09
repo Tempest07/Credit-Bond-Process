@@ -67,6 +67,10 @@ export async function onRequestGet(context) {
   const fullName = (url.searchParams.get("fullName") || url.searchParams.get("full_name") || "").trim();
   const startDate = (url.searchParams.get("startDate") || url.searchParams.get("start_date") || "").trim();
   const endDate = (url.searchParams.get("endDate") || url.searchParams.get("end_date") || "").trim();
+  const scope = (url.searchParams.get("scope") || "").trim().toLowerCase();
+  const stage = (url.searchParams.get("stage") || "").trim().toLowerCase();
+  const isIntake = scope === "intake";
+  const resolvedMode = resolveDataSourceMode(context.env, context.request);
 
   if (!shortName && !securityId && !fullName) {
     return json({ error: "请提供 shortName、securityId 或 fullName" }, 400);
@@ -75,7 +79,98 @@ export async function onRequestGet(context) {
   if (missingConfig) return missingConfig;
 
   try {
-    const dm = makeDmClient(context.env, context.request);
+    const waitUntil = typeof context.waitUntil === "function" ? context.waitUntil.bind(context) : undefined;
+    const dm = makeDmClient(context.env, context.request, { waitUntil });
+    const mode = dm.sourceInfo?.()?.mode || resolvedMode;
+    const windEnabled = mode === "auto" && windImpliedRatingEnabled(context.env);
+    const asOfDate = endDate || chinaDate(new Date());
+
+    if (stage === "enrich") {
+      const rawToken = (context.request.headers.get("X-Bond-Enrich-Token") || url.searchParams.get("enrichToken") || "").trim();
+      const tokenData = await verifyEnrichToken(rawToken, context.env, {
+        uid: auth.user.id,
+        mode,
+        shortName,
+        securityId,
+        fullName,
+      });
+      if (tokenData) {
+        const d1StatePromise = startD1StateRead(context.env.DB, auth.user.id);
+        const core = tokenData.core || {};
+        const enrichAsOfDate = tokenData.asOfDate || asOfDate;
+        const {
+          company,
+          guaranteeDiscovery,
+          guaranteeEnrichedNormalized,
+          dmRatingDiscovery,
+          dmEnrichedNormalized,
+        } = await runEnrichmentPipeline(dm, {
+          dmMatched: true,
+          issuerName: core.issuerName || "",
+          preliminaryNormalized: core,
+          basic: { raw: null, rows: [] },
+          primary: { raw: null, rows: [] },
+          mode,
+          isIntake,
+          asOfDate: enrichAsOfDate,
+          preIssueOverride: tokenData.preIssue || null,
+          coreCompat: tokenData.coreCompat || null,
+        });
+        const windImpliedRating = windEnabled && !dmEnrichedNormalized.impliedRating
+          ? await lookupWindImpliedRating(context.env, {
+              securityId: dmEnrichedNormalized.securityId || securityId,
+              shortName: dmEnrichedNormalized.shortName || shortName,
+              signal: context.request.signal,
+            })
+          : skippedWindImpliedRating({ dmMatched: true, windEnabled, target: securityId || shortName || fullName });
+        const windEnrichedNormalized = applyWindImpliedRating(dmEnrichedNormalized, windImpliedRating, windEnabled);
+        const d1State = await d1StatePromise;
+        const issuerRatingFallback = lookupIssuerRatingFallback(d1State, windEnrichedNormalized);
+        const enrichedNormalized = applyIssuerRatingFallback(windEnrichedNormalized, issuerRatingFallback);
+        const window = resolvePrimaryWindow(startDate, endDate);
+        return json(withDataSources(normalizeLookupPayload({
+          ok: true,
+          stage: "enrich",
+          enrichmentPending: false,
+          noDmBondResult: false,
+          query: { shortName, securityId, fullName, startDate: window.startDate, endDate: window.endDate },
+          normalized: enrichedNormalized,
+          issueGroup: null,
+          suggestions: [],
+          diagnostic: {
+            dmMatched: true,
+            issuerIdentity: issuerIdentityDiagnostic(null),
+            rating: ratingDiagnostic(
+              guaranteeEnrichedNormalized,
+              dmRatingDiscovery,
+              windImpliedRating,
+              issuerRatingFallback,
+              enrichedNormalized,
+              Boolean(context.env.DB),
+              windEnabled,
+              mode,
+            ),
+            guarantee: guaranteeDiagnostic(guaranteeDiscovery),
+            issueGroup: issueGroupDiagnostic(null),
+            nearMatches: null,
+          },
+          fieldCandidates: isIntake ? [] : collectFieldCandidates([
+            company?.rows,
+            ...(guaranteeDiscovery.sources || []).map((source) => source.rows),
+            ...(dmRatingDiscovery.sources || []).map((source) => source.rows),
+          ].filter(Boolean)),
+          raw: isIntake ? null : {
+            basicInfo: null,
+            primaryData: null,
+            companyInfo: company?.raw || null,
+            guarantorRatings: Object.fromEntries((guaranteeDiscovery.sources || []).map((source) => [source.name, source.raw])),
+            dmRatingDiscovery: Object.fromEntries((dmRatingDiscovery.sources || []).map((source) => [source.name, source.raw])),
+            windImpliedRating,
+          },
+        }), dm));
+      }
+    }
+
     if (fullName && !shortName && !securityId) {
       const discovery = await discoverFullNameBond(dm, fullName);
       if (!discovery.securityId) {
@@ -85,10 +180,11 @@ export async function onRequestGet(context) {
       }
       securityId = discovery.securityId;
     }
+    const d1StatePromise = startD1StateRead(context.env.DB, auth.user.id);
     let d1State;
     let basic = await lookupBasicInfo(dm, { shortName, securityId, fullName });
     if (!rowsFromDm(basic.raw).length && shortName && !securityId) {
-      d1State = await readD1AppState(context.env.DB, auth.user.id);
+      d1State = await d1StatePromise;
       const candidates = attributedShortNameCandidates(shortName, d1State);
       if (candidates.length) basic = await lookupBasicInfo(dm, { shortName, securityId, fullName }, candidates);
     }
@@ -117,46 +213,142 @@ export async function onRequestGet(context) {
     const dmMatched = hasMatchedDmLookupResult(basic, primary);
     const issuerName = pickFirstString(firstRow(primary), ["issuer_full_name", "issuerFullName"])
       || pickFirstString(firstRow(basic), ["issuer_name", "issuerName"]);
-    const company = issuerName ? await lookupCompanyInfo(dm, issuerName) : null;
-    const normalized = normalizeDmLookup({ shortName, securityId, fullName, basic, primary, company });
-    const guaranteeDiscovery = dmMatched
-      ? await lookupDmGuarantorRatings(dm, normalized.guaranteeInfo, {
-          asOfDate: endDate || chinaDate(new Date()),
-        })
-      : { guaranteeInfo: normalized.guaranteeInfo, sources: [], errors: [] };
-    const guaranteeEnrichedNormalized = {
-      ...normalized,
-      guaranteeInfo: guaranteeDiscovery.guaranteeInfo,
-    };
-    const windEnabled = resolveDataSourceMode(context.env, context.request) === 'auto' && windImpliedRatingEnabled(context.env);
-    const dmRatingDiscovery = dmMatched
-      ? await lookupDmRatingDiscovery(dm, { normalized: guaranteeEnrichedNormalized, basic, primary, company }, {
-          includeImplied: true,
-          asOfDate: endDate || chinaDate(new Date()),
-        })
-      : { values: {}, matches: {}, sources: [], errors: [] };
-    const dmEnrichedNormalized = applyDmRatingDiscovery(guaranteeEnrichedNormalized, dmRatingDiscovery);
+    const preliminaryNormalized = normalizeDmLookup({ shortName, securityId, fullName, basic, primary, company: null });
+
+    if (stage === "core") {
+      const coreCompat = dmMatched
+        ? extractRatingsFromDmSources([
+            { name: "basicInfo", raw: basic.raw, rows: basic.rows || [] },
+            { name: "primaryData", raw: primary.raw, rows: primary.rows || [] },
+          ], { includeImplied: true })
+        : { values: {}, matches: {}, authoritativeFields: [] };
+      const coreDiscovery = {
+        ...coreCompat,
+        sources: [
+          { name: "basicInfo", raw: basic.raw, rows: basic.rows || [] },
+          { name: "primaryData", raw: primary.raw, rows: primary.rows || [] },
+        ],
+        errors: [],
+      };
+      const coreNormalized = dmMatched
+        ? applyDmRatingDiscovery(preliminaryNormalized, coreDiscovery)
+        : preliminaryNormalized;
+      if (d1State === undefined) d1State = await d1StatePromise;
+      const issuerIdentityFallback = dmMatched
+        ? null
+        : lookupIssuerIdentityFallback(d1State, coreNormalized, { shortName, securityId, fullName });
+      const issuerEnrichedNormalized = applyIssuerIdentityFallback(coreNormalized, issuerIdentityFallback);
+      const issuerRatingFallback = lookupIssuerRatingFallback(d1State, issuerEnrichedNormalized);
+      const enrichedNormalized = applyIssuerRatingFallback(issuerEnrichedNormalized, issuerRatingFallback);
+      const issueGroup = applyNormalizedBondRatingToIssueGroup(
+        lookupIssueGroup(
+          d1State,
+          dmMatched ? enrichedNormalized : coreNormalized,
+          { shortName, securityId, fullName },
+          dmMatched ? primary : null,
+          dmMatched ? basic : null,
+        ),
+        enrichedNormalized,
+      );
+      const nearMatches = !dmMatched && !issueGroup
+        ? await lookupDmNearMatchSuggestions(dm, {
+            shortName,
+            securityId,
+            fullName,
+            issuerName: enrichedNormalized.issuerName
+              || issuerIdentityFallback?.legalName
+              || issuerRatingFallback?.legalName
+              || "",
+            primaryRows: rowsFromDm(primary?.raw),
+          })
+        : emptyDmNearMatchLookup();
+      if (!dmMatched && !issuerIdentityFallback && !issuerRatingFallback && !issueGroup) {
+        return json(withDataSources(dmNoResultPayload({ shortName, securityId, fullName, basic, primary, nearMatches }), dm));
+      }
+      const noDmBondResult = !dmMatched && !issueGroup && Boolean(issuerIdentityFallback || issuerRatingFallback);
+      const sourcedIssueGroup = attachIssueGroupProvenance(issueGroup, [...basic.rows, ...primary.rows]);
+      const normalizedWithIssueGroup = sourcedIssueGroup ? { ...enrichedNormalized, issueGroup: sourcedIssueGroup } : enrichedNormalized;
+      const enrichmentPending = Boolean(dmMatched);
+      const hasReallocated = Boolean(sourcedIssueGroup?.tranches?.some((tranche) => tranche.status === "reallocated"));
+      const enrichToken = enrichmentPending && !hasReallocated
+        ? await signEnrichToken({
+            v: 1,
+            exp: Date.now() + 120_000,
+            uid: auth.user.id,
+            mode,
+            asOfDate,
+            query: { shortName, securityId, fullName },
+            core: compactEnrichCore(preliminaryNormalized),
+            coreCompat: { values: coreCompat.values || {}, matches: coreCompat.matches || {}, authoritativeFields: coreCompat.authoritativeFields || [] },
+            preIssue: confirmedPreIssueEvidence({ normalized: preliminaryNormalized, basic, primary, asOfDate }),
+          }, context.env)
+        : "";
+      const skippedWind = skippedWindImpliedRating({ dmMatched, windEnabled, target: securityId || shortName || fullName, pending: enrichmentPending });
+      return json(withDataSources(normalizeLookupPayload({
+        ok: true,
+        stage: "core",
+        enrichmentPending,
+        ...(enrichToken ? { enrichToken } : {}),
+        noDmBondResult,
+        query: { shortName, securityId, fullName, startDate: primary.window.startDate, endDate: primary.window.endDate },
+        normalized: normalizedWithIssueGroup,
+        issueGroup: sourcedIssueGroup,
+        suggestions: noDmBondResult ? nearMatches.suggestions : [],
+        diagnostic: {
+          dmMatched,
+          issuerIdentity: issuerIdentityDiagnostic(issuerIdentityFallback),
+          rating: ratingDiagnostic(
+            preliminaryNormalized,
+            coreDiscovery,
+            skippedWind,
+            issuerRatingFallback,
+            enrichedNormalized,
+            Boolean(context.env.DB),
+            windEnabled,
+            mode,
+          ),
+          guarantee: guaranteeDiagnostic({ guaranteeInfo: preliminaryNormalized.guaranteeInfo, sources: [], errors: [] }),
+          issueGroup: issueGroupDiagnostic(issueGroup),
+          nearMatches: noDmBondResult ? nearMatches.diagnostic : null,
+        },
+        fieldCandidates: isIntake ? [] : collectFieldCandidates([basic.rows, primary.rows].filter(Boolean)),
+        raw: isIntake ? null : {
+          basicInfo: basic.raw,
+          primaryData: primary.raw,
+          companyInfo: null,
+          guarantorRatings: {},
+          dmRatingDiscovery: {},
+          windImpliedRating: skippedWind,
+        },
+      }), dm));
+    }
+
+    const {
+      company,
+      guaranteeDiscovery,
+      guaranteeEnrichedNormalized,
+      dmRatingDiscovery,
+      dmEnrichedNormalized,
+    } = await runEnrichmentPipeline(dm, {
+      dmMatched,
+      issuerName,
+      preliminaryNormalized,
+      basic,
+      primary,
+      mode,
+      isIntake,
+      asOfDate,
+      query: { shortName, securityId, fullName },
+    });
     const windImpliedRating = dmMatched && windEnabled && !dmEnrichedNormalized.impliedRating
       ? await lookupWindImpliedRating(context.env, {
           securityId: dmEnrichedNormalized.securityId || securityId,
           shortName: dmEnrichedNormalized.shortName || shortName,
+          signal: context.request.signal,
         })
-      : {
-          status: !dmMatched
-            ? "skipped_no_dm_match"
-            : !windEnabled
-              ? "disabled"
-              : "skipped_dm_available",
-          source: "wind-analytics",
-          target: securityId || shortName || fullName,
-          rating: "",
-          windCode: "",
-          shortName: "",
-          asOf: "",
-          rowCount: 0,
-        };
+      : skippedWindImpliedRating({ dmMatched, windEnabled, target: securityId || shortName || fullName });
     const windEnrichedNormalized = applyWindImpliedRating(dmEnrichedNormalized, windImpliedRating, windEnabled);
-    if (d1State === undefined) d1State = await readD1AppState(context.env.DB, auth.user.id);
+    if (d1State === undefined) d1State = await d1StatePromise;
     const issuerIdentityFallback = dmMatched
       ? null
       : lookupIssuerIdentityFallback(d1State, windEnrichedNormalized, { shortName, securityId, fullName });
@@ -194,6 +386,7 @@ export async function onRequestGet(context) {
 
     return json(withDataSources(normalizeLookupPayload({
       ok: true,
+      ...(stage ? { stage, enrichmentPending: false } : {}),
       noDmBondResult,
       query: { shortName, securityId, fullName, startDate: primary.window.startDate, endDate: primary.window.endDate },
       normalized: normalizedWithIssueGroup,
@@ -210,20 +403,20 @@ export async function onRequestGet(context) {
           enrichedNormalized,
           Boolean(context.env.DB),
           windEnabled,
-          dm.sourceInfo?.()?.mode || resolveDataSourceMode(context.env, context.request),
+          mode,
         ),
         guarantee: guaranteeDiagnostic(guaranteeDiscovery),
         issueGroup: issueGroupDiagnostic(issueGroup),
         nearMatches: noDmBondResult ? nearMatches.diagnostic : null,
       },
-      fieldCandidates: collectFieldCandidates([
+      fieldCandidates: isIntake ? [] : collectFieldCandidates([
         basic.rows,
         primary.rows,
         company?.rows,
         ...(guaranteeDiscovery.sources || []).map((source) => source.rows),
         ...(dmRatingDiscovery.sources || []).map((source) => source.rows),
       ].filter(Boolean)),
-      raw: {
+      raw: isIntake ? null : {
         basicInfo: basic.raw,
         primaryData: primary.raw,
         companyInfo: company?.raw || null,
@@ -246,6 +439,197 @@ export async function onRequestGet(context) {
           : "请检查数据源服务配置、接口权限或稍后重试，并核对债券名称或代码。",
     }, 502);
   }
+}
+
+function startD1StateRead(db, userId = "admin") {
+  const promise = db ? readD1AppState(db, userId) : Promise.resolve(null);
+  promise.catch(() => {});
+  return promise;
+}
+
+function skippedWindImpliedRating({ dmMatched, windEnabled, target, pending = false }) {
+  return {
+    status: pending
+      ? "pending"
+      : !dmMatched
+        ? "skipped_no_dm_match"
+        : !windEnabled
+          ? "disabled"
+          : "skipped_dm_available",
+    source: "wind-analytics",
+    target,
+    rating: "",
+    windCode: "",
+    shortName: "",
+    asOf: "",
+    rowCount: 0,
+  };
+}
+
+function compactEnrichCore(normalized = {}) {
+  return {
+    securityId: normalized.securityId || "",
+    identityAliases: Array.isArray(normalized.identityAliases) ? normalized.identityAliases : [],
+    shortName: normalized.shortName || "",
+    fullName: normalized.fullName || "",
+    issuerName: normalized.issuerName || "",
+    societyCode: normalized.societyCode || "",
+    isAbs: Boolean(normalized.isAbs),
+    subjectRating: normalized.subjectRating || "",
+    ratingAgency: normalized.ratingAgency || "",
+    impliedRating: normalized.impliedRating || "",
+    ...(normalized.fieldSource ? { fieldSource: normalized.fieldSource } : {}),
+    ...(normalized.ratingSource ? { ratingSource: normalized.ratingSource } : {}),
+    guaranteeInfo: normalized.guaranteeInfo || { method: "", guarantors: [], rawText: "", source: "", conflict: false, warnings: [] },
+  };
+}
+
+function enrichTokenSecret(env = {}) {
+  const base = String(
+    env.TEMPEST_AUTH_SECRET
+    || env.GATEWAY_AUTH_SECRET
+    || env.QB_ACCESS_KEY
+    || env.INNO_APP_SECRET
+    || env.INNO_SM4_KEY
+    || env.APP_PASSWORD
+    || "",
+  ).trim();
+  return base ? `dm-lookup-enrich-v1:${base}` : "";
+}
+
+async function hmacSha256Hex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    utf8Encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, utf8Encode(message));
+  return bytesToHex(new Uint8Array(signature));
+}
+
+function timingSafeTextEqual(left, right) {
+  const a = String(left || "");
+  const b = String(right || "");
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    diff |= a.charCodeAt(index) ^ b.charCodeAt(index);
+  }
+  return diff === 0;
+}
+
+async function signEnrichToken(payload, env = {}) {
+  const secret = enrichTokenSecret(env);
+  if (!secret) return "";
+  const body = base64UrlEncode(utf8Encode(JSON.stringify(payload)));
+  const signature = await hmacSha256Hex(secret, body);
+  return `${body}.${signature}`;
+}
+
+async function verifyEnrichToken(token, env = {}, expected = {}) {
+  const secret = enrichTokenSecret(env);
+  const [body, signature] = String(token || "").split(".");
+  if (!secret || !body || !signature) return null;
+  const expectedSig = await hmacSha256Hex(secret, body);
+  if (!timingSafeTextEqual(signature, expectedSig)) return null;
+  let payload;
+  try {
+    payload = JSON.parse(utf8Decode(base64UrlDecode(body)));
+  } catch {
+    return null;
+  }
+  if (!payload || payload.v !== 1 || !Number.isFinite(payload.exp) || payload.exp <= Date.now()) return null;
+  if (expected.uid && payload.uid !== expected.uid) return null;
+  if (expected.mode && payload.mode !== expected.mode) return null;
+  const q = payload.query || {};
+  if ((q.shortName || "") !== (expected.shortName || "")
+    || (q.securityId || "") !== (expected.securityId || "")
+    || (q.fullName || "") !== (expected.fullName || "")) {
+    return null;
+  }
+  return payload;
+}
+
+async function runEnrichmentPipeline(dm, {
+  dmMatched,
+  issuerName,
+  preliminaryNormalized,
+  basic,
+  primary,
+  mode,
+  isIntake,
+  asOfDate,
+  query = null,
+  preIssueOverride = null,
+  coreCompat = null,
+}) {
+  const skipCompany = !issuerName || (mode === "qb" && isIntake && !preliminaryNormalized?.isAbs);
+  const needsCompanyBeforeRatings = Boolean(dmMatched && !skipCompany && mode !== "qb" && !preliminaryNormalized?.societyCode);
+  const emptyGuarantee = { guaranteeInfo: preliminaryNormalized?.guaranteeInfo, sources: [], errors: [] };
+  const emptyRating = { values: {}, matches: {}, sources: [], errors: [] };
+
+  if (needsCompanyBeforeRatings) {
+    const [company, guaranteeDiscovery] = await Promise.all([
+      lookupCompanyInfo(dm, issuerName),
+      lookupDmGuarantorRatings(dm, preliminaryNormalized.guaranteeInfo, { asOfDate }),
+    ]);
+    const normalized = query
+      ? normalizeDmLookup({ ...query, basic, primary, company })
+      : mergeCompanyIntoCoreNormalized(preliminaryNormalized, company);
+    const guaranteeEnrichedNormalized = {
+      ...normalized,
+      guaranteeInfo: guaranteeDiscovery.guaranteeInfo,
+    };
+    const dmRatingDiscovery = await lookupDmRatingDiscovery(
+      dm,
+      { normalized: guaranteeEnrichedNormalized, basic, primary, company },
+      { includeImplied: true, includeDefaultRate: !isIntake, asOfDate, preIssueOverride, coreCompat },
+    );
+    const dmEnrichedNormalized = applyDmRatingDiscovery(guaranteeEnrichedNormalized, dmRatingDiscovery);
+    return { company, guaranteeDiscovery, guaranteeEnrichedNormalized, dmRatingDiscovery, dmEnrichedNormalized };
+  }
+
+  const [company, guaranteeDiscovery, rawRatingDiscovery] = await Promise.all([
+    skipCompany ? Promise.resolve(null) : lookupCompanyInfo(dm, issuerName),
+    dmMatched ? lookupDmGuarantorRatings(dm, preliminaryNormalized.guaranteeInfo, { asOfDate }) : Promise.resolve(emptyGuarantee),
+    dmMatched
+      ? lookupDmRatingDiscovery(
+          dm,
+          { normalized: preliminaryNormalized, basic, primary, company: null },
+          { includeImplied: true, includeDefaultRate: !isIntake, asOfDate, preIssueOverride, coreCompat },
+        )
+      : Promise.resolve(emptyRating),
+  ]);
+  const normalized = company
+    ? (query ? normalizeDmLookup({ ...query, basic, primary, company }) : mergeCompanyIntoCoreNormalized(preliminaryNormalized, company))
+    : preliminaryNormalized;
+  const guaranteeEnrichedNormalized = {
+    ...normalized,
+    guaranteeInfo: guaranteeDiscovery.guaranteeInfo,
+  };
+  let dmRatingDiscovery = rawRatingDiscovery;
+  if (dmMatched && company?.rows?.length) {
+    const companySource = { name: "companyInfo", raw: company.raw, rows: company.rows };
+    const companyCompat = extractRatingsFromDmSources([companySource], { includeImplied: true });
+    const merged = mergeRatingDiscoveries(rawRatingDiscovery, companyCompat);
+    const nextSources = (rawRatingDiscovery.sources || []).map((source) => (
+      source.name === "companyInfo" ? companySource : source
+    ));
+    if (!nextSources.some((source) => source.name === "companyInfo")) nextSources.push(companySource);
+    dmRatingDiscovery = { ...rawRatingDiscovery, ...merged, sources: nextSources };
+  }
+  const dmEnrichedNormalized = applyDmRatingDiscovery(guaranteeEnrichedNormalized, dmRatingDiscovery);
+  return { company, guaranteeDiscovery, guaranteeEnrichedNormalized, dmRatingDiscovery, dmEnrichedNormalized };
+}
+
+function mergeCompanyIntoCoreNormalized(core = {}, company = null) {
+  const companyRow = firstRow(company);
+  if (!companyRow || !Object.keys(companyRow).length) return core;
+  const societyCode = core.societyCode || pickFirstString(companyRow, ["society_code", "societyCode"]);
+  const issuerName = core.issuerName || pickFirstString(companyRow, ["com_full_name", "comFullName"]);
+  return { ...core, issuerName, societyCode };
 }
 
 export async function onRequestOptions() {
@@ -1160,55 +1544,102 @@ function formatTenorNumber(value) {
   return Number(value).toFixed(4).replace(/\.?0+$/, "");
 }
 
-async function lookupDmRatingDiscovery(dm, { normalized, basic, primary, company }, { includeImplied = true, asOfDate = "" } = {}) {
+async function lookupDmRatingDiscovery(dm, { normalized, basic, primary, company }, {
+  includeImplied = true,
+  includeDefaultRate = true,
+  asOfDate = "",
+  preIssueOverride = null,
+  coreCompat = null,
+} = {}) {
   const sources = [
     { name: "basicInfo", raw: basic.raw, rows: basic.rows || [] },
     { name: "primaryData", raw: primary.raw, rows: primary.rows || [] },
     { name: "companyInfo", raw: company?.raw || null, rows: company?.rows || [] },
   ];
   const errors = [];
-  const dedicated = await lookupDedicatedDmRatingSources(dm, normalized, { includeImplied, asOfDate });
+  const preIssue = preIssueOverride || confirmedPreIssueEvidence({ normalized, basic, primary, asOfDate });
+  const issuerName = normalized?.issuerName || pickFirstString(firstRow(basic), ["issuer_name", "issuerName"]);
+  const societyCode = pickFirstString(firstRow(basic), ["society_code", "societyCode"])
+    || pickFirstString(firstRow(company), ["society_code", "societyCode"])
+    || normalized?.societyCode
+    || "";
+  const compatible = mergeRatingDiscoveries(
+    extractRatingsFromDmSources(sources, { includeImplied }),
+    coreCompat || { values: {}, matches: {}, authoritativeFields: [] },
+  );
+  const overlapPreIssuePeer = Boolean(
+    includeImplied
+    && preIssue.confirmed
+    && !normalized?.impliedRating
+    && !compatible.values?.impliedRating
+    && !normalized?.securityId
+    && (issuerName || societyCode),
+  );
+
+  const fetchOutstandingAndPeer = async ({ needPeer }) => {
+    const outstandingPayloads = [];
+    if (issuerName) outstandingPayloads.push({ issuerFullName: issuerName });
+    if (societyCode) outstandingPayloads.push({ societyCode });
+    const outSources = [];
+    const outErrors = [];
+    const outstandingRows = [];
+    let outDiscovery = { values: {}, matches: {}, authoritativeFields: [] };
+
+    for (const payload of outstandingPayloads) {
+      const sourceName = payload.issuerFullName ? "outstandingBondsByIssuer" : "outstandingBondsBySocietyCode";
+      try {
+        const raw = await dm.post(OUTSTANDING_BONDS_PATH, payload);
+        const source = { name: sourceName, raw, rows: rowsFromDm(raw) };
+        outSources.push(source);
+        outstandingRows.push(...source.rows);
+        // Outstanding bonds may belong to a different capital structure. They can
+        // fill issuer-level fields here, but implied rating is handled separately
+        // with pre-issue and non-perpetual guards below.
+        outDiscovery = mergeRatingDiscoveries(
+          outDiscovery,
+          extractRatingsFromDmSources([source], { includeImplied: false }),
+        );
+        if (outstandingRows.length > 0) break;
+      } catch (error) {
+        outErrors.push({
+          source: sourceName,
+          payloadKeys: Object.keys(payload),
+          error: error.message || "评级资料查询失败",
+        });
+      }
+    }
+
+    let peer = null;
+    if (needPeer) {
+      peer = await lookupIssuerPeerImpliedRating(dm, {
+        rows: outstandingRows,
+        normalized,
+        asOfDate,
+      });
+    }
+    return { outSources, outErrors, outstandingRows, outDiscovery, peer };
+  };
+
+  let dedicated;
+  let overlapped = null;
+  if (overlapPreIssuePeer) {
+    [dedicated, overlapped] = await Promise.all([
+      lookupDedicatedDmRatingSources(dm, normalized, { includeImplied, includeDefaultRate, asOfDate }),
+      fetchOutstandingAndPeer({ needPeer: true }),
+    ]);
+  } else {
+    dedicated = await lookupDedicatedDmRatingSources(dm, normalized, { includeImplied, includeDefaultRate, asOfDate });
+  }
   // Dedicated records have already been filtered by bond identity and as-of date.
   // Do not run their raw rows through the generic discovery path again.
-  const compatible = extractRatingsFromDmSources(sources, { includeImplied });
   sources.push(...dedicated.sources);
   errors.push(...dedicated.errors);
   const initial = mergeRatingDiscoveries(dedicated, compatible);
-  if (ratingsComplete({ ...normalized, ...initial.values }, { includeImplied })) return { ...initial, sources, errors };
-
-  const issuerName = normalized?.issuerName || pickFirstString(firstRow(basic), ["issuer_name", "issuerName"]);
-  const societyCode = pickFirstString(firstRow(basic), ["society_code", "societyCode"])
-    || pickFirstString(firstRow(company), ["society_code", "societyCode"]);
-  const outstandingPayloads = [];
-  if (issuerName) outstandingPayloads.push({ issuerFullName: issuerName });
-  if (societyCode) outstandingPayloads.push({ societyCode });
-  const outstandingRows = [];
-  let discovered = initial;
-
-  for (const payload of outstandingPayloads) {
-    const sourceName = payload.issuerFullName ? "outstandingBondsByIssuer" : "outstandingBondsBySocietyCode";
-    try {
-      const raw = await dm.post(OUTSTANDING_BONDS_PATH, payload);
-      const source = { name: sourceName, raw, rows: rowsFromDm(raw) };
-      sources.push(source);
-      outstandingRows.push(...source.rows);
-      // Outstanding bonds may belong to a different capital structure. They can
-      // fill issuer-level fields here, but implied rating is handled separately
-      // with pre-issue and non-perpetual guards below.
-      discovered = mergeRatingDiscoveries(
-        discovered,
-        extractRatingsFromDmSources([source], { includeImplied: false }),
-      );
-    } catch (error) {
-      errors.push({
-        source: sourceName,
-        payloadKeys: Object.keys(payload),
-        error: error.message || "评级资料查询失败",
-      });
-    }
+  if (!overlapped && ratingsComplete({ ...normalized, ...initial.values }, { includeImplied })) {
+    return { ...initial, sources, errors };
   }
 
-  const preIssue = confirmedPreIssueEvidence({ normalized, basic, primary, asOfDate });
+  let discovered = initial;
   let peerImpliedRating = {
     eligible: Boolean(includeImplied && preIssue.confirmed && !normalized?.impliedRating && !discovered.values?.impliedRating),
     status: "not_needed",
@@ -1216,9 +1647,28 @@ async function lookupDmRatingDiscovery(dm, { normalized, basic, primary, company
     evidenceDate: preIssue.evidenceDate,
     evidenceStatus: preIssue.evidenceStatus,
   };
+
+  if (overlapped) {
+    sources.push(...overlapped.outSources);
+    errors.push(...overlapped.outErrors);
+    discovered = mergeRatingDiscoveries(discovered, overlapped.outDiscovery);
+    if (peerImpliedRating.eligible && overlapped.peer) {
+      sources.push(...overlapped.peer.sources);
+      errors.push(...overlapped.peer.errors);
+      discovered = mergeRatingDiscoveries(discovered, overlapped.peer);
+      peerImpliedRating = { ...peerImpliedRating, ...overlapped.peer.diagnostic };
+    }
+    return { ...discovered, sources, errors, peerImpliedRating };
+  }
+
+  const sequential = await fetchOutstandingAndPeer({ needPeer: false });
+  sources.push(...sequential.outSources);
+  errors.push(...sequential.outErrors);
+  discovered = mergeRatingDiscoveries(discovered, sequential.outDiscovery);
+  peerImpliedRating.eligible = Boolean(includeImplied && preIssue.confirmed && !normalized?.impliedRating && !discovered.values?.impliedRating);
   if (peerImpliedRating.eligible) {
     const peer = await lookupIssuerPeerImpliedRating(dm, {
-      rows: outstandingRows,
+      rows: sequential.outstandingRows,
       normalized,
       asOfDate,
     });
@@ -1272,7 +1722,7 @@ async function lookupIssuerPeerImpliedRating(dm, { rows = [], normalized, asOfDa
   const sources = [];
   const errors = [];
   const dateWindow = dmDailyRatingWindow(asOfDate);
-  const batches = chunk(candidates.filter((candidate) => candidate.securityId), 5);
+  const batches = chunk(candidates.filter((candidate) => candidate.securityId), 12);
 
   for (const batch of batches) {
     const payload = { securityIdList: batch.map((candidate) => candidate.securityId), ...dateWindow };
@@ -1303,7 +1753,7 @@ async function lookupIssuerPeerImpliedRating(dm, { rows = [], normalized, asOfDa
   }
 
   const nameOnly = candidates.filter((candidate) => !candidate.securityId && candidate.shortName);
-  for (const batch of chunk(nameOnly, 5)) {
+  for (const batch of chunk(nameOnly, 12)) {
     const payload = { secShortNameList: batch.map((candidate) => candidate.shortName), ...dateWindow };
     try {
       const raw = await dm.post(IMPLIED_RATING_PATH, payload);
@@ -1430,7 +1880,7 @@ function chunk(values = [], size = 5) {
   return result;
 }
 
-async function lookupDedicatedDmRatingSources(dm, normalized, { includeImplied = true, asOfDate = "" } = {}) {
+async function lookupDedicatedDmRatingSources(dm, normalized, { includeImplied = true, includeDefaultRate = true, asOfDate = "" } = {}) {
   const issuerPayload = normalized?.societyCode
     ? { societyCodeList: [normalized.societyCode] }
     : normalized?.issuerName
@@ -1446,7 +1896,7 @@ async function lookupDedicatedDmRatingSources(dm, normalized, { includeImplied =
     ...(issuerPayload ? [{ name: "companyRating", path: COMPANY_RATING_PATH, payload: issuerPayload }] : []),
     ...(bondPayload ? [{ name: "bondRating", path: BOND_RATING_PATH, payload: bondPayload }] : []),
     ...(bondPayload && includeImplied ? [{ name: "bondImpliedRating", path: IMPLIED_RATING_PATH, payload: { ...bondPayload, ...dateWindow } }] : []),
-    ...(bondPayload ? [{ name: "bondDefaultRate", path: DEFAULT_RATE_PATH, payload: { ...bondPayload, ...dateWindow } }] : []),
+    ...(bondPayload && includeDefaultRate ? [{ name: "bondDefaultRate", path: DEFAULT_RATE_PATH, payload: { ...bondPayload, ...dateWindow } }] : []),
   ];
   const results = await Promise.all(requests.map(async (request) => {
     try {
@@ -3390,12 +3840,12 @@ export function round(value, digits = 2) {
   return Math.round(value * factor) / factor;
 }
 
-export function makeDmClient(env, request) {
+export function makeDmClient(env, request, options = {}) {
   const appKey = env.INNO_APP_KEY;
   const appSecret = env.INNO_APP_SECRET || env.INNO_SM4_KEY;
   const baseUrl = (env.INNO_BASE_URL || DM_BASE_URL).replace(/\/+$/, "");
   const rawClient = {
-    async post(path, data, options = {}) {
+    async post(path, data, postOptions = {}) {
       if (!appKey || !appSecret) throw new Error('DM 凭据未配置。');
       const payload = sm4EncryptToBase64Url(JSON.stringify(data), appSecret);
       const response = await fetch(`${baseUrl}${path}`, {
@@ -3406,7 +3856,7 @@ export function makeDmClient(env, request) {
           "X-Dm-App-Key": appKey,
         },
         body: payload,
-        signal: options.signal,
+        signal: postOptions.signal,
       });
       const text = await response.text();
       if (!response.ok) throw new Error(`DM HTTP ${response.status}: ${text.slice(0, 300)}`);
@@ -3426,7 +3876,7 @@ export function makeDmClient(env, request) {
       return parsed?.data ?? parsed;
     },
   };
-  return createFallbackClient(env, request, rawClient);
+  return createFallbackClient(env, request, rawClient, options);
 }
 
 export function validateDmConfig(env, request) {
@@ -3706,4 +4156,6 @@ export const __test__ = {
   closestDmLookupSuggestions,
   applyWindImpliedRating,
   bytesToHex,
+  signEnrichToken,
+  verifyEnrichToken,
 };

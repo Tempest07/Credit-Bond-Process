@@ -1,24 +1,24 @@
-import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261208v5536';
-import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261208v5536';
-import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261208v5536';
-import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261208v5536';
-import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261208v5536';
-import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261208v5536';
-import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261208v5536';
-import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261208v5536';
-import { normalizeLookupPayload } from './bond-identity.js?v=20261208v5536';
-import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261208v5536';
-import { createProjectTargetNotes } from './project-target-note.js?v=20261208v5536';
-import { createProjectOfrActions } from './project-ofr-ui.js?v=20261208v5536';
-import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261208v5536';
-import { projectIntakeCutoff } from './project-intake-ai.js?v=20261208v5536';
-import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261208v5536';
-import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261208v5536';
-import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261208v5536';
-import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261208v5536';
-import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261208v5536';
-import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261208v5536';
-import { initDataSourceControl } from './data-source-control.js?v=20261208v5536';
+import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261210v554';
+import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261210v554';
+import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261210v554';
+import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261210v554';
+import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261210v554';
+import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261210v554';
+import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261210v554';
+import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261210v554';
+import { normalizeLookupPayload } from './bond-identity.js?v=20261210v554';
+import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261210v554';
+import { createProjectTargetNotes } from './project-target-note.js?v=20261210v554';
+import { createProjectOfrActions } from './project-ofr-ui.js?v=20261210v554';
+import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261210v554';
+import { projectIntakeCutoff } from './project-intake-ai.js?v=20261210v554';
+import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261210v554';
+import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261210v554';
+import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261210v554';
+import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261210v554';
+import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261210v554';
+import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261210v554';
+import { initDataSourceControl } from './data-source-control.js?v=20261210v554';
 import {
   ABS_CREDIT_CODE,
   ABS_CREDIT_SCOPE_PROJECT,
@@ -57,7 +57,7 @@ import {
   linkAbsCreditApprovalToProject,
   upsertAbsCreditApproval,
   upsertIssuer,
-} from "./core.js?v=20261208v5536";
+} from "./core.js?v=20261210v554";
 import {
   FTP_TENORS,
   PROJECT_STATUS_OPTIONS,
@@ -87,15 +87,15 @@ import {
   trancheNeedsPayment,
   updateProjectCutoff,
   upsertProject,
-} from "./lifecycle.js?v=20261208v5536";
-import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261208v5536";
-import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261208v5536";
+} from "./lifecycle.js?v=20261210v554";
+import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261210v554";
+import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261210v554";
 import {
   deriveIssuerAlias,
   extractIssuerLegalName,
   parseCreditText,
   parseHistoryText,
-} from "./history-parser.js?v=20261208v5536";
+} from "./history-parser.js?v=20261210v554";
 import {
   buildProtocolTransferLedgerRows,
   excelDateSerialFromLocalDate,
@@ -112,23 +112,23 @@ import {
   removeProtocolTransfer,
   setProtocolTransferStep,
   upsertProtocolTransfer,
-} from "./protocol-transfer.js?v=20261208v5536";
+} from "./protocol-transfer.js?v=20261210v554";
 import {
   BUILTIN_PROTOCOL_TRANSFER_TEMPLATES,
   matchProtocolTransferTemplate,
   protocolTransferTemplateById,
-} from "./protocol-transfer-templates.js?v=20261208v5536";
+} from "./protocol-transfer-templates.js?v=20261210v554";
 import {
   extractProtocolTransferTemplateMetadata,
   patchProtocolTransferDocumentXml,
   protocolTransferApplicationFilename,
   validateProtocolTransferApplication,
-} from "./protocol-transfer-docx.js?v=20261208v5536";
+} from "./protocol-transfer-docx.js?v=20261210v554";
 import {
   buildUnifiedReminders,
   markDailyMailSent,
   normalizeReminderState,
-} from "./reminders.js?v=20261208v5536";
+} from "./reminders.js?v=20261210v554";
 import {
   applySecondaryPendingDraftRows,
   applyCodeMappingText,
@@ -156,11 +156,11 @@ import {
   upsertInventoryPositions,
   upsertSecondaryOrders,
   upsertSecondaryTrades,
-} from "./secondary-inventory.js?v=20261208v5536";
+} from "./secondary-inventory.js?v=20261210v554";
 import {
   TRADE_RECORD_COLUMNS,
   TRADE_RECORD_FORMULA_COLUMNS,
-} from "./trade-record-converter.js?v=20261208v5536";
+} from "./trade-record-converter.js?v=20261210v554";
 import {
   cloneTradeRecordDraftRows,
   createTradeRecordDraftRows,
@@ -171,16 +171,16 @@ import {
   tradeRecordDmRequestRows,
   updateTradeRecordDraftCell,
   validateTradeRecordDraftRows,
-} from "./trade-record-grid.js?v=20261208v5536";
+} from "./trade-record-grid.js?v=20261210v554";
 import {
   applyTradeRecordRowsToState,
   buildTradeRecordRows,
   buildTradeRecordTableText,
-} from "./trade-record-ledger.js?v=20261208v5536";
-import { initializeDatePickers } from "./date-picker.js?v=20261208v5536";
-import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261208v5536";
-import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261208v5536";
-import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261208v5536";
+} from "./trade-record-ledger.js?v=20261210v554";
+import { initializeDatePickers } from "./date-picker.js?v=20261210v554";
+import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261210v554";
+import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261210v554";
+import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261210v554";
 import {
   PROJECT_SCREENSHOT_BRANCHES,
   cleanProjectScreenshotBondFullName,
@@ -189,35 +189,35 @@ import {
   mergeProjectScreenshotOcrPasses,
   parseProjectScreenshotOcrText,
   selectReliableProjectScreenshotSuggestion,
-} from "./project-screenshot-ocr.js?v=20261208v5536";
+} from "./project-screenshot-ocr.js?v=20261210v554";
 import {
   buildProjectScreenshotAnalysisTiles,
   detectProjectScreenshotKeyColumns,
   projectScreenshotLineCoverageMatches,
-} from "./project-screenshot-layout.js?v=20261208v5536";
+} from "./project-screenshot-layout.js?v=20261210v554";
 import {
   inspectProjectScreenshotImageHeader,
   projectScreenshotCompositeBackground,
   projectScreenshotResizeDimensions,
   projectScreenshotResizeRetainsReadableWidth,
-} from "./project-screenshot-image.js?v=20261208v5536";
+} from "./project-screenshot-image.js?v=20261210v554";
 import {
   applyPaymentReceiptArchiveMutation,
   applyPaymentReceiptCoverageMutation,
   buildPaymentReceiptOriginalFileTree,
   buildPaymentReceiptCoverage,
   normalizePaymentReceiptPageGroups,
-} from "./payment-receipts.js?v=20261208v5536";
+} from "./payment-receipts.js?v=20261210v554";
 import {
   buildIssuerSearchIndex,
   searchIssuerIndex,
-} from "./issuer-search.js?v=20261208v5536";
+} from "./issuer-search.js?v=20261210v554";
 import {
   formatStateChangeSummary,
   statePayloadEquals,
-} from "./state-history.js?v=20261208v5536";
-import { initializeBondList } from "./bond-list-editor.js?v=20261208v5536";
-import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261208v5536";
+} from "./state-history.js?v=20261210v554";
+import { initializeBondList } from "./bond-list-editor.js?v=20261210v554";
+import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261210v554";
 
 const LOCAL_BETA = readLocalBetaPolicy(location.hostname, window.__BOND_LOCAL_BETA__);
 const LOCAL_KEY = "credit-bond-process-state-v1";
@@ -426,6 +426,7 @@ let protocolTransferRecognitionId = "";
 let customProtocolTransferTemplates = [];
 let dmLastPayload = null;
 let projectDmRequest = null;
+let projectDmEnrichRequest = null;
 let dmLookupRequest = null;
 let projectDmHistory = loadProjectDmHistory();
 let projectDmHistorySaveTimer = null;
@@ -5109,6 +5110,7 @@ function bindGenerator() {
     await runProjectDmLookup(query);
   });
   $("#issuerSelect").addEventListener("change", () => {
+    cancelProjectDmEnrichment();
     delete projectRecognitionMarks.issuerSelect;
     setRecognitionForInput($("#issuerSearchInput"), null);
     selectedIssuerId = $("#issuerSelect").value;
@@ -5125,7 +5127,10 @@ function bindGenerator() {
     input.addEventListener("input", () => {
       clearRecognitionForInput(input);
       const field = input.dataset.projectField;
-      cancelProjectDmLookup();
+      if (projectDmRequest) cancelProjectDmLookup();
+      else if (projectDmEnrichRequest && ["shortName", "issuerName", "societyCode"].includes(field)) {
+        cancelProjectDmEnrichment();
+      }
       project[field] = input.type === "number" ? numberOrNull(input.value) : input.value.trim();
       if (["branch", "subjectRating", "ratingAgency", "hiddenRating"].includes(field)) {
         project.commonFieldSources = { ...project.commonFieldSources, [field]: "manual" };
@@ -5173,7 +5178,9 @@ function bindGenerator() {
   });
   $("#projectGuaranteeMethod")?.addEventListener("input", (event) => {
     clearRecognitionForInput(event.currentTarget);
-    ensureProjectGuaranteeInfo(project).method = event.currentTarget.value.trim();
+    const info = ensureProjectGuaranteeInfo(project);
+    info.method = event.currentTarget.value.trim();
+    info.methodSource = "manual";
     syncProjectGuaranteeDraft();
   });
   $("#addProjectGuarantorButton")?.addEventListener("click", () => {
@@ -5897,22 +5904,28 @@ async function runProjectDmLookup(queryOverride = "") {
   if (seedInput) seedInput.value = query;
   if (fieldInput && !looksLikeSecurityId(query)) fieldInput.value = query;
 
-  const params = new URLSearchParams();
-  if (looksLikeSecurityId(query)) params.set("securityId", query);
-  else params.set("shortName", query);
+  const baseParams = new URLSearchParams();
+  if (looksLikeSecurityId(query)) baseParams.set("securityId", query);
+  else baseParams.set("shortName", query);
+  const coreParams = new URLSearchParams(baseParams);
+  coreParams.set("scope", "intake");
+  coreParams.set("stage", "core");
 
-  const request = { controller: new AbortController(), query, sourceLabel: currentDataSourceLabel() };
+  const generation = typeof dataSourceGeneration === "number" ? dataSourceGeneration : 0;
+  const request = { controller: new AbortController(), query, generation, sourceLabel: currentDataSourceLabel() };
   projectDmRequest = request;
-  const isCurrent = () => projectDmRequest === request && String(seedInput?.value || "").trim() === query;
+  const isCurrent = () => projectDmRequest === request
+    && String(seedInput?.value || "").trim() === query
+    && (typeof dataSourceGeneration !== "number" || dataSourceGeneration === request.generation);
   setProjectDmLookupBusy(true);
   try {
-    const response = await fetch(`./api/dm/lookup?${params.toString()}`, {
+    const response = await fetch(`./api/dm/lookup?${coreParams.toString()}`, {
       cache: "no-store",
       credentials: "same-origin",
       headers: authHeaders(),
       signal: request.controller.signal,
     });
-    const payload = checkedDmLookupPayload(await response.json(), Object.fromEntries(params));
+    const payload = checkedDmLookupPayload(await response.json(), Object.fromEntries(baseParams));
     if (!isCurrent()) return;
     renderProjectDmAssist(payload);
     if (!payload.ok) {
@@ -5922,12 +5935,28 @@ async function runProjectDmLookup(queryOverride = "") {
       return;
     }
     applyDmLookupToCurrentProject(payload);
+    if (projectDmRequest === request) {
+      projectDmRequest = null;
+      setProjectDmLookupBusy(false);
+    }
+    pushProjectDmHistoryFromCurrent();
     const suggestionCount = Array.isArray(payload.suggestions) ? payload.suggestions.length : 0;
+    if (payload.enrichmentPending && !payload.noDmBondResult && typeof startProjectDmLookupEnrichment === "function") {
+      $("#projectDmStatus").textContent = "已读取基本要素 · 补全评级中…";
+      $("#projectDmStatus").className = "pill accent";
+      showToast("已预填基本要素，正在后台补全评级…");
+      startProjectDmLookupEnrichment({
+        baseParams,
+        query,
+        generation: request.generation,
+        enrichToken: payload.enrichToken || "",
+      });
+      return;
+    }
     $("#projectDmStatus").textContent = payload.noDmBondResult
       ? `未返回本期数据 · ${suggestionCount ? `${suggestionCount} 个候选` : "已读主体库"}`
       : "已读取资料";
     $("#projectDmStatus").className = payload.noDmBondResult ? "pill warning" : "pill accent";
-    pushProjectDmHistoryFromCurrent();
     showToast(payload.noDmBondResult
       ? suggestionCount
         ? `未返回本期债券，已找到 ${suggestionCount} 个同主体候选，请选择后重新读取。`
@@ -5947,12 +5976,84 @@ async function runProjectDmLookup(queryOverride = "") {
   }
 }
 
+function startProjectDmLookupEnrichment({ baseParams, query, generation, enrichToken = "" }) {
+  if (typeof cancelProjectDmEnrichment === "function") cancelProjectDmEnrichment({ keepStatus: true });
+  const enrichRequest = { controller: new AbortController(), query, generation, promise: null };
+  projectDmEnrichRequest = enrichRequest;
+  const isEnrichCurrent = () => projectDmEnrichRequest === enrichRequest
+    && (typeof dataSourceGeneration !== "number" || dataSourceGeneration === enrichRequest.generation);
+  const enrichParams = new URLSearchParams(baseParams);
+  enrichParams.set("scope", "intake");
+  enrichParams.set("stage", "enrich");
+  const headers = {
+    ...authHeaders(),
+    ...(enrichToken ? { "X-Bond-Enrich-Token": enrichToken } : {}),
+  };
+  enrichRequest.promise = (async () => {
+    try {
+      const response = await fetch(`./api/dm/lookup?${enrichParams.toString()}`, {
+        cache: "no-store",
+        credentials: "same-origin",
+        headers,
+        signal: enrichRequest.controller.signal,
+      });
+      const enrichPayload = checkedDmLookupPayload(await response.json(), Object.fromEntries(baseParams));
+      if (!isEnrichCurrent()) return;
+      if (enrichPayload.ok && typeof applyDmLookupEnrichmentToCurrentProject === "function") {
+        applyDmLookupEnrichmentToCurrentProject(enrichPayload);
+      }
+      const statusEl = $("#projectDmStatus");
+      if (statusEl) {
+        statusEl.textContent = "已读取资料";
+        statusEl.className = "pill accent";
+      }
+      if (typeof pushProjectDmHistoryFromCurrent === "function") pushProjectDmHistoryFromCurrent();
+    } catch (error) {
+      if (!isEnrichCurrent() || error?.name === "AbortError") return;
+      const statusEl = $("#projectDmStatus");
+      if (statusEl && statusEl.textContent.includes("补全评级中")) {
+        statusEl.textContent = "已读取资料";
+        statusEl.className = "pill accent";
+      }
+    } finally {
+      if (projectDmEnrichRequest === enrichRequest) {
+        projectDmEnrichRequest = null;
+      }
+    }
+  })();
+  return enrichRequest;
+}
+
+function cancelProjectDmEnrichment({ keepStatus = false } = {}) {
+  if (typeof projectDmEnrichRequest === "undefined" || !projectDmEnrichRequest) return;
+  projectDmEnrichRequest.controller.abort();
+  projectDmEnrichRequest = null;
+  if (!keepStatus) {
+    const statusEl = $("#projectDmStatus");
+    if (statusEl && statusEl.textContent.includes("补全评级中")) {
+      statusEl.textContent = "已读取资料";
+      statusEl.className = "pill accent";
+    }
+  }
+}
+
 function checkedDmLookupPayload(payload, query = payload?.query) {
   const checked = normalizeLookupPayload({ ...payload, query });
   return checked.identityError ? { ...checked, ok: false, error: checked.identityError } : checked;
 }
 
 function cancelProjectDmLookup() {
+  if (typeof projectDmEnrichRequest !== "undefined" && projectDmEnrichRequest) {
+    projectDmEnrichRequest.controller.abort();
+    projectDmEnrichRequest = null;
+    if (!projectDmRequest) {
+      const statusEl = $("#projectDmStatus");
+      if (statusEl && statusEl.textContent.includes("补全评级中")) {
+        statusEl.textContent = "已读取资料";
+        statusEl.className = "pill accent";
+      }
+    }
+  }
   if (!projectDmRequest) return;
   projectDmRequest.controller.abort();
   projectDmRequest = null;
@@ -6061,6 +6162,128 @@ function applyDmLookupToCurrentProject(payload) {
   fillProjectFields();
   renderIssuerOptions();
   regenerate();
+}
+
+function applyDmLookupEnrichmentToCurrentProject(payload) {
+  payload = checkedDmLookupPayload(payload);
+  if (!payload.ok) return false;
+  const patch = projectPatchFromDmLookup(payload);
+  const sourceMap = patch.sourceMap || {};
+  const changedFields = new Set();
+  let guarantorChanged = false;
+  let guarantorCountChanged = false;
+
+  if (!valueHasContent(project.societyCode) && valueHasContent(patch.societyCode)) {
+    project.societyCode = patch.societyCode;
+    changedFields.add("societyCode");
+  }
+
+  const ratingFields = [
+    ["subjectRating", "主体评级"],
+    ["ratingAgency", "评级机构"],
+    ["hiddenRating", "隐含评级"],
+  ];
+  for (const [field, label] of ratingFields) {
+    if (project.commonFieldSources?.[field] === "manual") continue;
+    if (!valueHasContent(patch[field])) continue;
+    const incomingSource = sourceMap[field] || "dm";
+    const isAuthoritative = ["dm", "qb", "dm+qb", "wind"].includes(incomingSource);
+    if (!isAuthoritative && valueHasContent(project[field])) continue;
+    const sameValue = normalizeSourceComparable(project[field]) === normalizeSourceComparable(patch[field]);
+    const sameSource = project.commonFieldSources?.[field] === incomingSource
+      && (field !== "hiddenRating" || (project.hiddenRatingSource === (patch.hiddenRatingSource || incomingSource) && project.hiddenRatingAsOf === (patch.hiddenRatingAsOf || "")));
+    if (sameValue && sameSource) continue;
+    project[field] = patch[field];
+    project.commonFieldSources = { ...(project.commonFieldSources || {}), [field]: incomingSource };
+    project.sourceCommonFields = { ...(project.sourceCommonFields || {}), [field]: patch[field] };
+    if (field === "hiddenRating") {
+      project.hiddenRatingSource = patch.hiddenRatingSource || incomingSource;
+      project.hiddenRatingAsOf = patch.hiddenRatingAsOf || "";
+    }
+    projectRecognitionMarks[field] = sourcedRecognitionMark(label, incomingSource);
+    changedFields.add(field);
+  }
+
+  if (patch.guaranteeInfo?.guarantors?.length) {
+    const info = typeof ensureProjectGuaranteeInfo === "function"
+      ? ensureProjectGuaranteeInfo(project)
+      : (project.guaranteeInfo = normalizeGuaranteeInfo(project.guaranteeInfo || {}));
+    if (!info.guarantors.length && !info.method && info.methodSource !== "manual") {
+      project.guaranteeInfo = normalizeGuaranteeInfo(patch.guaranteeInfo);
+      guarantorChanged = true;
+      guarantorCountChanged = true;
+      const gMarks = buildProjectDmRecognitionMarks({ guaranteeInfo: patch.guaranteeInfo, sourceMap });
+      Object.assign(projectRecognitionMarks, gMarks);
+    } else {
+      info.guarantors.forEach((existing, index) => {
+        if (existing.source === "manual") return;
+        const incomingIndex = patch.guaranteeInfo.guarantors.findIndex(
+          (candidate) => normalizeSourceComparable(candidate.name) === normalizeSourceComparable(existing.name),
+        );
+        if (incomingIndex < 0) return;
+        const incoming = patch.guaranteeInfo.guarantors[incomingIndex];
+        const incomingAuth = ["dm-company-rating", "qb-company-rating"].includes(incoming.ratingSource);
+        const ratingMarkSource = sourceMap[`guarantee.guarantors.${incomingIndex}.subjectRating`]
+          || (/^qb/i.test(incoming.ratingSource || "") ? "qb" : incoming.ratingSource === "dm-company-rating" ? "dm" : "cloud");
+        if (valueHasContent(incoming.subjectRating) && (incomingAuth || !valueHasContent(existing.subjectRating))) {
+          existing.subjectRating = incoming.subjectRating;
+          existing.ratingAsOf = incoming.ratingAsOf || existing.ratingAsOf || "";
+          existing.ratingSource = incoming.ratingSource || existing.ratingSource || "";
+          projectRecognitionMarks[`guarantee.guarantors.${index}.subjectRating`] = sourcedRecognitionMark("担保人评级", ratingMarkSource);
+          guarantorChanged = true;
+        }
+        if (valueHasContent(incoming.ratingAgency) && (incomingAuth || !valueHasContent(existing.ratingAgency))) {
+          existing.ratingAgency = incoming.ratingAgency;
+          projectRecognitionMarks[`guarantee.guarantors.${index}.ratingAgency`] = sourcedRecognitionMark("担保人评级机构", ratingMarkSource);
+          guarantorChanged = true;
+        }
+      });
+    }
+  }
+
+  if (changedFields.has("societyCode") && !selectedIssuerId && typeof findIssuerForProject === "function") {
+    const matched = findIssuerForProject(project);
+    if (matched) {
+      selectedIssuerId = matched.id;
+      project = applyIssuerCommonFields(project, matched);
+      Object.assign(projectRecognitionMarks, buildIssuerCloudRecognitionMarks(project, matched, projectRecognitionMarks));
+      if (typeof renderIssuerOptions === "function") renderIssuerOptions();
+    }
+  }
+
+  if (!changedFields.size && !guarantorChanged) return false;
+
+  project.sourceText = buildDmProjectSourceText(project);
+  const briefInput = $("#briefInput");
+  if (briefInput) briefInput.value = project.sourceText;
+
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  for (const field of changedFields) {
+    const input = $(`[data-project-field="${field}"]`);
+    if (input && input !== activeEl) {
+      input.value = project[field] ?? "";
+    }
+  }
+  if (guarantorChanged) {
+    const container = $("#projectGuarantorRows");
+    const containerFocused = Boolean(container && activeEl && typeof container.contains === "function" && container.contains(activeEl));
+    if (guarantorCountChanged && !containerFocused && typeof renderProjectGuarantorFields === "function") {
+      renderProjectGuarantorFields();
+    } else if (typeof $$ === "function") {
+      const info = normalizeGuaranteeInfo(project.guaranteeInfo);
+      $$("#projectGuarantorRows [data-guarantor-index][data-guarantor-field]").forEach((input) => {
+        if (input === activeEl) return;
+        const idx = Number(input.dataset.guarantorIndex);
+        const field = input.dataset.guarantorField;
+        if (field !== "subjectRating" && field !== "ratingAgency") return;
+        const guarantor = info.guarantors[idx];
+        if (guarantor) input.value = guarantor[field] || "";
+      });
+    }
+  }
+  if (typeof applyProjectRecognitionMarks === "function") applyProjectRecognitionMarks();
+  regenerate();
+  return true;
 }
 
 function updateProjectPricingFromInputs(updateSourceText = true) {

@@ -209,3 +209,110 @@ test('a screenshot response from the previous source cannot be accepted after sw
   answer({ ok: true, json: async () => ({ ok: true, source: 'DM', normalized: { shortName: '26测试MTN001' } }) });
   await assert.rejects(pending, /旧查询已取消/);
 });
+
+test('two-stage runProjectDmLookup unlocks immediately on Stage 1, completes Stage 2 in background, and aborts Stage 2 on source change', async () => {
+  const h = harness('qb');
+  const calls = [];
+  const appliedCore = [];
+  const appliedEnrich = [];
+  Object.assign(h.context, {
+    project: {}, projectDmEnrichRequest: null, dataSourceGeneration: 0,
+    valuationAssistTimer: null, valuationAssistController: null,
+    policyCurveController: null, valuationAssistRequestKey: '', renderedValuationPayload: null,
+    secondaryPendingDmLoading: false, secondaryLedgerDmLoading: false,
+    secondaryPendingDmAttemptKey: '', secondaryLedgerDmAttemptKey: '', clearTimeout,
+    briefTemplatePlaceholders: () => [], looksLikeSecurityId: () => false, authHeaders: () => ({ Authorization: 'Bearer test' }), showToast() {},
+    fetch: (url, options) => new Promise(resolve => calls.push({ url, options, resolve })),
+    renderProjectDmAssist() {},
+    applyDmLookupToCurrentProject: payload => appliedCore.push(payload),
+    applyDmLookupEnrichmentToCurrentProject: payload => appliedEnrich.push(payload),
+    pushProjectDmHistoryFromCurrent() {},
+    resetModelValuationAssist() {}, paymentTodoCodes: { resetDataSource() {} },
+    bondListController: { resetDataSource() {} }, realtimeQuoteController: { resetDataSource() {} },
+    updateSecondaryPendingControls() {}, updateSecondaryLedgerControls() {},
+  });
+  loadFunctions(h.context, [
+    'runProjectDmLookup', 'startProjectDmLookupEnrichment', 'cancelProjectDmEnrichment',
+    'cancelProjectDmLookup', 'cancelDmLookup', 'handleDataSourceChange',
+  ]);
+
+  // 1) Normal two-stage completion.
+  const stage1Done = h.context.runProjectDmLookup('26武创投MTN002(科创债)');
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /scope=intake/);
+  assert.match(calls[0].url, /stage=core/);
+  calls[0].resolve({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      ok: true,
+      stage: 'core',
+      enrichmentPending: true,
+      enrichToken: 'signed.token',
+      source: 'QB',
+      normalized: { shortName: '26武创投MTN002(科创债)', issuerName: '武汉创新投资集团有限公司' },
+    }),
+  });
+  await stage1Done;
+  assert.equal(appliedCore.length, 1);
+  assert.equal(h.$('#projectDmLookupButton').disabled, false);
+  assert.equal(h.$('#projectDmLookupButton').textContent, '读取资料');
+  assert.equal(h.$('#projectDmStatus').textContent, '已读取基本要素 · 补全评级中…');
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /stage=enrich/);
+  assert.equal(calls[1].options.headers['X-Bond-Enrich-Token'], 'signed.token');
+
+  calls[1].resolve({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      ok: true,
+      stage: 'enrich',
+      enrichmentPending: false,
+      source: 'QB',
+      normalized: {
+        shortName: '26武创投MTN002(科创债)',
+        subjectRating: 'AAA',
+        ratingAgency: '中诚信国际',
+        impliedRating: 'AAA-',
+      },
+    }),
+  });
+  await h.context.projectDmEnrichRequest?.promise;
+  assert.equal(appliedEnrich.length, 1);
+  assert.equal(h.$('#projectDmStatus').textContent, '已读取资料');
+
+  // 2) Switching data source aborts in-flight Stage 2 and ignores a late Stage 2 response.
+  const stage1Again = h.context.runProjectDmLookup('26武创投MTN002(科创债)');
+  calls[2].resolve({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      ok: true,
+      stage: 'core',
+      enrichmentPending: true,
+      enrichToken: 'signed.token2',
+      source: 'QB',
+      normalized: { shortName: '26武创投MTN002(科创债)' },
+    }),
+  });
+  await stage1Again;
+  const enrichPromise = h.context.projectDmEnrichRequest.promise;
+  assert.equal(calls.length, 4);
+  h.context.mode = 'dm';
+  h.context.handleDataSourceChange();
+  assert.equal(calls[3].options.signal.aborted, true);
+  assert.equal(h.$('#projectDmStatus').textContent, '已读取资料');
+  calls[3].resolve({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      ok: true,
+      stage: 'enrich',
+      source: 'QB',
+      normalized: { shortName: '26武创投MTN002(科创债)', subjectRating: 'AA+' },
+    }),
+  });
+  await enrichPromise;
+  assert.equal(appliedEnrich.length, 1);
+});
