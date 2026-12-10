@@ -26,16 +26,37 @@ export function splitBondNames(value = "") {
   return parts.map((part, i) => {
     const name = bondName(part);
     if (i && /^\d+$/.test(name)) return base.replace(/\d+$/, name.padStart(base.match(/\d+$/)?.[0].length || 0, "0")) + suffix;
-    if (i && /^[A-Z]$/.test(name)) return base.replace(/[A-Z]$/, name) + suffix;
+    if (i && /^[A-Z]\d+$/.test(name) && /[A-Z]\d+$/.test(base)) return base.replace(/[A-Z]\d+$/, name) + suffix;
+    if (i && /^[A-Z]$/.test(name)) {
+      if (/[A-Z]\d+$/.test(base)) return base.replace(/[A-Z]\d+$/, name) + suffix;
+      return base.replace(/[A-Z]$/, name) + suffix;
+    }
+    if (i && /^(?:次|次级|劣|劣后|SUB)$/.test(name) && /[A-Z]\d*$/.test(base)) {
+      return base.replace(/[A-Z]\d*$/, name) + suffix;
+    }
     return name + suffix;
   });
 }
 
+function absTrancheSeriesBase(value = "") {
+  const name = bondName(value);
+  if (!name || /(?:MTN|SCP|PPN|PRN|CP|GN)\d/i.test(name)) return "";
+  const match = name.match(/^(.+?\d)(?:[ABC]\d+|次|次级|劣|劣后|SUB)$/i);
+  return match?.[1] || "";
+}
+
 export function sameTrancheSeries(a, b) {
   a = bondName(a); b = bondName(b);
+  if (!a || !b || a === b) return false;
   // Only explicit letter variants of the same complete base, never adjacent issue numbers.
-  return Boolean(a && b && a !== b && /\d[A-Z]?$/.test(a) && /\d[A-Z]?$/.test(b)
-    && a.replace(/(\d)[A-Z]$/, "$1") === b.replace(/(\d)[A-Z]$/, "$1"));
+  if (/\d[A-Z]?$/.test(a) && /\d[A-Z]?$/.test(b)
+    && a.replace(/(\d)[A-Z]$/, "$1") === b.replace(/(\d)[A-Z]$/, "$1")) return true;
+  const absA = absTrancheSeriesBase(a);
+  const absB = absTrancheSeriesBase(b);
+  if (absA && absB && absA === absB) return true;
+  if (absA && /\d[A-Z]$/.test(b) && b.replace(/(\d)[A-Z]$/, "$1") === absA) return true;
+  if (absB && /\d[A-Z]$/.test(a) && a.replace(/(\d)[A-Z]$/, "$1") === absB) return true;
+  return false;
 }
 
 function dateDayNumber(value) {

@@ -1,24 +1,24 @@
-import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261210v554';
-import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261210v554';
-import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261210v554';
-import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261210v554';
-import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261210v554';
-import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261210v554';
-import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261210v554';
-import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261210v554';
-import { normalizeLookupPayload } from './bond-identity.js?v=20261210v554';
-import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261210v554';
-import { createProjectTargetNotes } from './project-target-note.js?v=20261210v554';
-import { createProjectOfrActions } from './project-ofr-ui.js?v=20261210v554';
-import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261210v554';
-import { projectIntakeCutoff } from './project-intake-ai.js?v=20261210v554';
-import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261210v554';
-import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261210v554';
-import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261210v554';
-import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261210v554';
-import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261210v554';
-import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261210v554';
-import { initDataSourceControl } from './data-source-control.js?v=20261210v554';
+import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261210v5541';
+import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261210v5541';
+import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261210v5541';
+import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261210v5541';
+import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261210v5541';
+import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261210v5541';
+import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261210v5541';
+import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261210v5541';
+import { normalizeLookupPayload } from './bond-identity.js?v=20261210v5541';
+import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261210v5541';
+import { createProjectTargetNotes } from './project-target-note.js?v=20261210v5541';
+import { createProjectOfrActions } from './project-ofr-ui.js?v=20261210v5541';
+import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261210v5541';
+import { projectIntakeCutoff } from './project-intake-ai.js?v=20261210v5541';
+import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261210v5541';
+import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261210v5541';
+import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261210v5541';
+import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261210v5541';
+import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261210v5541';
+import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261210v5541';
+import { initDataSourceControl } from './data-source-control.js?v=20261210v5541';
 import {
   ABS_CREDIT_CODE,
   ABS_CREDIT_SCOPE_PROJECT,
@@ -38,12 +38,16 @@ import {
   expandCombinedShortNames,
   findIssuer,
   findIssuerByIdentity,
+  floorInvestmentAmount,
   matchProjectIssuer,
   formatNumber,
   formatProjectValuationSummary,
   generateOpinion,
   inferAbsClassNameFromShortName,
+  inferAbsExpectedMaturityDate,
+  inferAbsExpectedTermFromDates,
   isAbsProject,
+  isSubordinateAbsTranche,
   mergeImportedIssuers,
   normalizeAbsCreditApproval,
   normalizeBondFullNameForProject,
@@ -57,7 +61,7 @@ import {
   linkAbsCreditApprovalToProject,
   upsertAbsCreditApproval,
   upsertIssuer,
-} from "./core.js?v=20261210v554";
+} from "./core.js?v=20261210v5541";
 import {
   FTP_TENORS,
   PROJECT_STATUS_OPTIONS,
@@ -87,15 +91,15 @@ import {
   trancheNeedsPayment,
   updateProjectCutoff,
   upsertProject,
-} from "./lifecycle.js?v=20261210v554";
-import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261210v554";
-import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261210v554";
+} from "./lifecycle.js?v=20261210v5541";
+import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261210v5541";
+import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261210v5541";
 import {
   deriveIssuerAlias,
   extractIssuerLegalName,
   parseCreditText,
   parseHistoryText,
-} from "./history-parser.js?v=20261210v554";
+} from "./history-parser.js?v=20261210v5541";
 import {
   buildProtocolTransferLedgerRows,
   excelDateSerialFromLocalDate,
@@ -112,23 +116,23 @@ import {
   removeProtocolTransfer,
   setProtocolTransferStep,
   upsertProtocolTransfer,
-} from "./protocol-transfer.js?v=20261210v554";
+} from "./protocol-transfer.js?v=20261210v5541";
 import {
   BUILTIN_PROTOCOL_TRANSFER_TEMPLATES,
   matchProtocolTransferTemplate,
   protocolTransferTemplateById,
-} from "./protocol-transfer-templates.js?v=20261210v554";
+} from "./protocol-transfer-templates.js?v=20261210v5541";
 import {
   extractProtocolTransferTemplateMetadata,
   patchProtocolTransferDocumentXml,
   protocolTransferApplicationFilename,
   validateProtocolTransferApplication,
-} from "./protocol-transfer-docx.js?v=20261210v554";
+} from "./protocol-transfer-docx.js?v=20261210v5541";
 import {
   buildUnifiedReminders,
   markDailyMailSent,
   normalizeReminderState,
-} from "./reminders.js?v=20261210v554";
+} from "./reminders.js?v=20261210v5541";
 import {
   applySecondaryPendingDraftRows,
   applyCodeMappingText,
@@ -156,11 +160,11 @@ import {
   upsertInventoryPositions,
   upsertSecondaryOrders,
   upsertSecondaryTrades,
-} from "./secondary-inventory.js?v=20261210v554";
+} from "./secondary-inventory.js?v=20261210v5541";
 import {
   TRADE_RECORD_COLUMNS,
   TRADE_RECORD_FORMULA_COLUMNS,
-} from "./trade-record-converter.js?v=20261210v554";
+} from "./trade-record-converter.js?v=20261210v5541";
 import {
   cloneTradeRecordDraftRows,
   createTradeRecordDraftRows,
@@ -171,16 +175,16 @@ import {
   tradeRecordDmRequestRows,
   updateTradeRecordDraftCell,
   validateTradeRecordDraftRows,
-} from "./trade-record-grid.js?v=20261210v554";
+} from "./trade-record-grid.js?v=20261210v5541";
 import {
   applyTradeRecordRowsToState,
   buildTradeRecordRows,
   buildTradeRecordTableText,
-} from "./trade-record-ledger.js?v=20261210v554";
-import { initializeDatePickers } from "./date-picker.js?v=20261210v554";
-import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261210v554";
-import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261210v554";
-import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261210v554";
+} from "./trade-record-ledger.js?v=20261210v5541";
+import { initializeDatePickers } from "./date-picker.js?v=20261210v5541";
+import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261210v5541";
+import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261210v5541";
+import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261210v5541";
 import {
   PROJECT_SCREENSHOT_BRANCHES,
   cleanProjectScreenshotBondFullName,
@@ -189,35 +193,35 @@ import {
   mergeProjectScreenshotOcrPasses,
   parseProjectScreenshotOcrText,
   selectReliableProjectScreenshotSuggestion,
-} from "./project-screenshot-ocr.js?v=20261210v554";
+} from "./project-screenshot-ocr.js?v=20261210v5541";
 import {
   buildProjectScreenshotAnalysisTiles,
   detectProjectScreenshotKeyColumns,
   projectScreenshotLineCoverageMatches,
-} from "./project-screenshot-layout.js?v=20261210v554";
+} from "./project-screenshot-layout.js?v=20261210v5541";
 import {
   inspectProjectScreenshotImageHeader,
   projectScreenshotCompositeBackground,
   projectScreenshotResizeDimensions,
   projectScreenshotResizeRetainsReadableWidth,
-} from "./project-screenshot-image.js?v=20261210v554";
+} from "./project-screenshot-image.js?v=20261210v5541";
 import {
   applyPaymentReceiptArchiveMutation,
   applyPaymentReceiptCoverageMutation,
   buildPaymentReceiptOriginalFileTree,
   buildPaymentReceiptCoverage,
   normalizePaymentReceiptPageGroups,
-} from "./payment-receipts.js?v=20261210v554";
+} from "./payment-receipts.js?v=20261210v5541";
 import {
   buildIssuerSearchIndex,
   searchIssuerIndex,
-} from "./issuer-search.js?v=20261210v554";
+} from "./issuer-search.js?v=20261210v5541";
 import {
   formatStateChangeSummary,
   statePayloadEquals,
-} from "./state-history.js?v=20261210v554";
-import { initializeBondList } from "./bond-list-editor.js?v=20261210v554";
-import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261210v554";
+} from "./state-history.js?v=20261210v5541";
+import { initializeBondList } from "./bond-list-editor.js?v=20261210v5541";
+import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261210v5541";
 
 const LOCAL_BETA = readLocalBetaPolicy(location.hostname, window.__BOND_LOCAL_BETA__);
 const LOCAL_KEY = "credit-bond-process-state-v1";
@@ -436,6 +440,9 @@ let valuationAssistController = null;
 let valuationAssistRequestKey = "";
 let policyCurveController = null;
 let dataSourceGeneration = 0;
+const PROJECT_DM_LOOKUP_CACHE_TTL_MS = 45_000;
+const PROJECT_DM_LOOKUP_CACHE_MAX = 30;
+const projectDmLookupCache = new Map();
 let dataSourceControl = null;
 let projectScreenshotRows = [];
 let projectScreenshotBusy = false;
@@ -5222,7 +5229,7 @@ function bindGenerator() {
   $$("[data-abs-field]").forEach((input) => {
     input.addEventListener("input", () => {
       clearRecognitionForInput(input);
-      updateAbsInfoFromInputs();
+      updateAbsInfoFromInputs(input);
       if (["creditEnhancementParty", "planName"].includes(input.dataset.absField)) {
         syncAbsCreditEnhancerIdentity();
         clearInapplicableAbsCreditApproval();
@@ -5231,10 +5238,11 @@ function bindGenerator() {
       if (input.dataset.absField === "creditApprovalId") {
         applySelectedAbsCreditApprovalToProject();
       }
-      if (input.dataset.absField === "totalScale") {
+      if (["totalScale", "bookDate"].includes(input.dataset.absField)) {
         refreshDerivedAbsTrancheFields(project.absInfo);
         syncDerivedAbsTrancheInputs();
       }
+      renderAbsTrancheSelectionSummary();
       project.sourceText = buildDmProjectSourceText(project);
       $("#briefInput").value = project.sourceText;
       regenerate();
@@ -5257,10 +5265,32 @@ function bindGenerator() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !$("#quickAbsCreditPanel")?.hidden) closeQuickAbsCreditPanel();
   });
+  $("#selectAllPriorityAbsTranchesButton")?.addEventListener("click", () => {
+    const absInfo = ensureAbsInfo(project);
+    if (!absInfo.tranches.length) return;
+    let selectedCount = 0;
+    absInfo.tranches = absInfo.tranches.map((tranche) => {
+      const priority = !isSubordinateAbsTranche(tranche);
+      if (priority) selectedCount += 1;
+      return { ...tranche, selected: priority };
+    });
+    if (!selectedCount && absInfo.tranches.length) {
+      showToast("当前分档均为次级/夹层，未自动勾选。");
+    }
+    syncAbsProjectSelectionScope();
+    renderAbsTrancheFields();
+    renderProjectPricingFields();
+    project.sourceText = buildDmProjectSourceText(project);
+    $("#briefInput").value = project.sourceText;
+    regenerate();
+    scheduleProjectDmHistorySave();
+  });
   $("#addAbsTrancheButton")?.addEventListener("click", () => {
     ensureAbsInfo(project);
     project.instrumentType = project.instrumentType || "ABS";
     project.absInfo.tranches.push(defaultAbsTranche());
+    recomputeAbsTotalScaleIfAuto(project.absInfo);
+    refreshDerivedAbsTrancheFields(project.absInfo);
     syncAbsProjectSelectionScope();
     renderAbsTrancheFields();
     renderProjectPricingFields();
@@ -5274,13 +5304,27 @@ function bindGenerator() {
     const input = event.target.closest("[data-abs-tranche-field]");
     if (!input) return;
     clearRecognitionForInput(input);
+    const card = input.closest(".abs-tranche-row");
+    const index = Number(card?.dataset?.absTrancheIndex);
     if (input.dataset.absTrancheField === "selected") {
-      input.closest(".abs-tranche-row")?.classList.toggle("is-selected", input.checked);
+      card?.classList.toggle("is-selected", input.checked);
     }
     updateAbsTranchesFromInputs(input);
+    if (input.dataset.absTrancheField === "scale") {
+      recomputeAbsTotalScaleIfAuto(project.absInfo);
+    }
     refreshDerivedAbsTrancheFields(project.absInfo);
     syncDerivedAbsTrancheInputs();
+    const updatedTranche = project.absInfo?.tranches?.[index];
+    if (card && updatedTranche) {
+      const subordinate = isSubordinateAbsTranche(updatedTranche);
+      card.classList.toggle("is-subordinate", subordinate);
+      if (input.dataset.absTrancheField === "selected" && input.checked && subordinate) {
+        showToast("当前勾选了次级/夹层分档，常规投资通常仅投优先档，请确认。");
+      }
+    }
     syncAbsProjectSelectionScope();
+    renderAbsTrancheSelectionSummary();
     renderProjectPricingFields();
     project.sourceText = buildDmProjectSourceText(project);
     $("#briefInput").value = project.sourceText;
@@ -5292,6 +5336,8 @@ function bindGenerator() {
     if (!remove) return;
     ensureAbsInfo(project);
     project.absInfo.tranches.splice(Number(remove.dataset.removeAbsTranche), 1);
+    recomputeAbsTotalScaleIfAuto(project.absInfo);
+    refreshDerivedAbsTrancheFields(project.absInfo);
     syncAbsProjectSelectionScope();
     renderAbsTrancheFields();
     renderProjectPricingFields();
@@ -5912,6 +5958,32 @@ async function runProjectDmLookup(queryOverride = "") {
   coreParams.set("stage", "core");
 
   const generation = typeof dataSourceGeneration === "number" ? dataSourceGeneration : 0;
+  const cached = typeof readProjectDmLookupCache === "function" ? readProjectDmLookupCache(query, generation) : null;
+  if (cached?.corePayload?.ok && !cached.corePayload.noDmBondResult) {
+    renderProjectDmAssist(cached.corePayload);
+    applyDmLookupToCurrentProject(cached.corePayload);
+    if (cached.enrichPayload?.ok && typeof applyDmLookupEnrichmentToCurrentProject === "function") {
+      applyDmLookupEnrichmentToCurrentProject(cached.enrichPayload);
+    }
+    setProjectDmLookupBusy(false);
+    pushProjectDmHistoryFromCurrent();
+    if (cached.corePayload.enrichmentPending && !cached.enrichPayload?.ok && typeof startProjectDmLookupEnrichment === "function") {
+      $("#projectDmStatus").textContent = "已读取基本要素 · 补全评级中…";
+      $("#projectDmStatus").className = "pill accent";
+      showToast("已预填基本要素，正在后台补全评级…");
+      startProjectDmLookupEnrichment({
+        baseParams,
+        query,
+        generation,
+        enrichToken: cached.corePayload.enrichToken || "",
+      });
+      return;
+    }
+    $("#projectDmStatus").textContent = "已读取资料";
+    $("#projectDmStatus").className = "pill accent";
+    showToast("已预填新增项目，请复核后保存。");
+    return;
+  }
   const request = { controller: new AbortController(), query, generation, sourceLabel: currentDataSourceLabel() };
   projectDmRequest = request;
   const isCurrent = () => projectDmRequest === request
@@ -5935,6 +6007,9 @@ async function runProjectDmLookup(queryOverride = "") {
       return;
     }
     applyDmLookupToCurrentProject(payload);
+    if (!payload.noDmBondResult && typeof writeProjectDmLookupCache === "function") {
+      writeProjectDmLookupCache(query, request.generation, { corePayload: payload });
+    }
     if (projectDmRequest === request) {
       projectDmRequest = null;
       setProjectDmLookupBusy(false);
@@ -6001,6 +6076,9 @@ function startProjectDmLookupEnrichment({ baseParams, query, generation, enrichT
       if (!isEnrichCurrent()) return;
       if (enrichPayload.ok && typeof applyDmLookupEnrichmentToCurrentProject === "function") {
         applyDmLookupEnrichmentToCurrentProject(enrichPayload);
+      }
+      if (enrichPayload.ok && typeof writeProjectDmLookupCache === "function") {
+        writeProjectDmLookupCache(query, enrichRequest.generation, { enrichPayload });
       }
       const statusEl = $("#projectDmStatus");
       if (statusEl) {
@@ -6088,8 +6166,46 @@ function refreshMarketDataLabels({ resetRequestState = false } = {}) {
   }
 }
 
+function projectDmLookupCacheKey(query = "", generation = 0) {
+  return `${Number(generation) || 0}|${String(query || "").trim().toUpperCase()}`;
+}
+
+function readProjectDmLookupCache(query = "", generation = 0) {
+  if (typeof projectDmLookupCache === "undefined" || typeof projectDmLookupCache?.get !== "function") return null;
+  const key = projectDmLookupCacheKey(query, generation);
+  const entry = projectDmLookupCache.get(key);
+  if (!entry) return null;
+  const ttl = typeof PROJECT_DM_LOOKUP_CACHE_TTL_MS === "number" ? PROJECT_DM_LOOKUP_CACHE_TTL_MS : 45_000;
+  if (Date.now() - entry.cachedAt >= ttl) {
+    projectDmLookupCache.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function writeProjectDmLookupCache(query = "", generation = 0, patch = {}) {
+  if (typeof projectDmLookupCache === "undefined" || typeof projectDmLookupCache?.set !== "function") return;
+  const key = projectDmLookupCacheKey(query, generation);
+  const existing = projectDmLookupCache.get(key) || {};
+  projectDmLookupCache.delete(key);
+  projectDmLookupCache.set(key, {
+    ...existing,
+    ...patch,
+    cachedAt: Date.now(),
+  });
+  const limit = typeof PROJECT_DM_LOOKUP_CACHE_MAX === "number" ? PROJECT_DM_LOOKUP_CACHE_MAX : 30;
+  while (projectDmLookupCache.size > limit) {
+    const oldest = projectDmLookupCache.keys().next().value;
+    if (oldest === undefined) break;
+    projectDmLookupCache.delete(oldest);
+  }
+}
+
 function handleDataSourceChange() {
   dataSourceGeneration++;
+  if (typeof projectDmLookupCache !== "undefined" && typeof projectDmLookupCache?.clear === "function") {
+    projectDmLookupCache.clear();
+  }
   cancelProjectDmLookup();
   cancelDmLookup();
   clearTimeout(valuationAssistTimer);
@@ -6150,6 +6266,17 @@ function applyDmLookupToCurrentProject(payload) {
   const matched = findIssuerForProject(project);
   selectedIssuerId = matched?.id || "";
   project = applyIssuerCommonFields(project, matched);
+  if (isAbsProject(project)) {
+    if (typeof syncAbsCreditEnhancerIdentity === "function") syncAbsCreditEnhancerIdentity();
+    if (!project.absInfo?.creditApprovalId
+      && typeof applicableAbsCreditApprovals === "function"
+      && typeof applyAbsCreditApproval === "function") {
+      const approvals = applicableAbsCreditApprovals(project, state.absCreditApprovals || []);
+      if (approvals.length === 1) {
+        project = applyAbsCreditApproval(project, approvals[0]);
+      }
+    }
+  }
   project.sourceText = buildDmProjectSourceText(project);
   $("#briefInput").value = project.sourceText;
   const genericMarks = buildProjectRecognitionMarks(project, matched);
@@ -6172,6 +6299,9 @@ function applyDmLookupEnrichmentToCurrentProject(payload) {
   const changedFields = new Set();
   let guarantorChanged = false;
   let guarantorCountChanged = false;
+  let absChanged = false;
+  let absEnhancerChanged = false;
+  const absChangedTrancheFields = [];
 
   if (!valueHasContent(project.societyCode) && valueHasContent(patch.societyCode)) {
     project.societyCode = patch.societyCode;
@@ -6241,7 +6371,85 @@ function applyDmLookupEnrichmentToCurrentProject(payload) {
     }
   }
 
-  if (changedFields.has("societyCode") && !selectedIssuerId && typeof findIssuerForProject === "function") {
+  if (isAbsProject(project) && project.absInfo) {
+    const normalized = payload?.normalized || {};
+    const absInfo = project.absInfo;
+    const tranches = Array.isArray(absInfo.tranches) ? absInfo.tranches : [];
+    const rawTrancheRatings = normalized.absTrancheRatings;
+    const normalizedTrancheRatings = Array.isArray(rawTrancheRatings)
+      ? rawTrancheRatings
+      : rawTrancheRatings && typeof rawTrancheRatings === "object"
+        ? Object.values(rawTrancheRatings)
+        : [];
+    const incomingRatings = normalizedTrancheRatings.length
+      ? normalizedTrancheRatings
+      : (valueHasContent(normalized.bondRating)
+        ? [{
+            shortName: normalized.shortName || "",
+            securityId: normalized.securityId || "",
+            debtRating: normalized.bondRating,
+            debtRatingAgency: normalized.bondRatingAgency || "",
+            ratingSource: normalized.ratingSource?.bondRating || "",
+          }]
+        : []);
+    if (incomingRatings.length && tranches.length) {
+      const normCode = (value) => String(value || "").trim().toUpperCase();
+      tranches.forEach((tranche, index) => {
+        if (tranche.debtRatingSource === "manual") return;
+        const match = incomingRatings.find((entry) => {
+          const entryCode = normCode(entry.securityId);
+          const trancheCode = normCode(tranche.securityId);
+          if (entryCode && trancheCode && entryCode === trancheCode) return true;
+          const entryName = normalizeSourceComparable(entry.shortName);
+          const trancheName = normalizeSourceComparable(tranche.shortName);
+          return Boolean(entryName && trancheName && entryName === trancheName);
+        }) || (tranches.length === 1 && incomingRatings.length === 1 ? incomingRatings[0] : null);
+        if (!match) return;
+        const providerHint = String(match.ratingSource || match.provider || "");
+        const markSource = /^qb/i.test(providerHint)
+          ? "qb"
+          : /^dm\+qb$/i.test(providerHint)
+            ? "dm+qb"
+            : (providerHint === "dm-bond-rating" || providerHint === "dm-rating-api" || /^dm$/i.test(providerHint))
+              ? "dm"
+              : normalizedProjectFieldSource(normalized, "bondRating");
+        const nextRating = String(match.debtRating || "").trim().toUpperCase();
+        const nextAgency = String(match.debtRatingAgency || "").trim();
+        if (nextRating && nextRating !== String(tranche.debtRating || "").trim().toUpperCase()) {
+          tranche.debtRating = nextRating;
+          tranche.debtRatingSource = markSource;
+          projectRecognitionMarks[`abs.tranches.${index}.debtRating`] = sourcedRecognitionMark("债项评级", markSource);
+          absChangedTrancheFields.push({ index, field: "debtRating", value: nextRating });
+          absChanged = true;
+        }
+        if (nextAgency && nextAgency !== String(tranche.debtRatingAgency || "").trim()) {
+          tranche.debtRatingAgency = nextAgency;
+          projectRecognitionMarks[`abs.tranches.${index}.debtRatingAgency`] = sourcedRecognitionMark("评级机构", markSource);
+          absChangedTrancheFields.push({ index, field: "debtRatingAgency", value: nextAgency });
+          absChanged = true;
+        }
+      });
+    }
+    if (!valueHasContent(absInfo.creditEnhancementParty) && valueHasContent(patch.absInfo?.creditEnhancementParty)) {
+      absInfo.creditEnhancementParty = patch.absInfo.creditEnhancementParty;
+      if (!valueHasContent(absInfo.creditEnhancementType) && valueHasContent(patch.absInfo?.creditEnhancementType)) {
+        absInfo.creditEnhancementType = patch.absInfo.creditEnhancementType;
+      }
+      if (typeof syncAbsCreditEnhancerIdentity === "function") syncAbsCreditEnhancerIdentity();
+      if (!absInfo.creditApprovalId
+        && typeof applicableAbsCreditApprovals === "function"
+        && typeof applyAbsCreditApproval === "function") {
+        const approvals = applicableAbsCreditApprovals(project, state.absCreditApprovals || []);
+        if (approvals.length === 1) {
+          project = applyAbsCreditApproval(project, approvals[0]);
+        }
+      }
+      absEnhancerChanged = true;
+      absChanged = true;
+    }
+  }
+
+  if ((changedFields.has("societyCode") || absEnhancerChanged) && !selectedIssuerId && typeof findIssuerForProject === "function") {
     const matched = findIssuerForProject(project);
     if (matched) {
       selectedIssuerId = matched.id;
@@ -6251,7 +6459,7 @@ function applyDmLookupEnrichmentToCurrentProject(payload) {
     }
   }
 
-  if (!changedFields.size && !guarantorChanged) return false;
+  if (!changedFields.size && !guarantorChanged && !absChanged) return false;
 
   project.sourceText = buildDmProjectSourceText(project);
   const briefInput = $("#briefInput");
@@ -6279,6 +6487,21 @@ function applyDmLookupEnrichmentToCurrentProject(payload) {
         const guarantor = info.guarantors[idx];
         if (guarantor) input.value = guarantor[field] || "";
       });
+    }
+  }
+  if (absChanged) {
+    for (const { index, field, value } of absChangedTrancheFields) {
+      const input = $(`#absTrancheRows [data-abs-tranche-index="${index}"] [data-abs-tranche-field="${field}"]`);
+      if (input && input !== activeEl) input.value = value ?? "";
+    }
+    if (absEnhancerChanged) {
+      for (const field of ["creditEnhancementParty", "creditEnhancementType"]) {
+        const input = $(`[data-abs-field="${field}"]`);
+        if (input && input !== activeEl) input.value = project.absInfo?.[field] ?? "";
+      }
+      if (typeof renderAbsCreditApprovalOptions === "function") renderAbsCreditApprovalOptions();
+      if (typeof syncAbsCreditSnapshotInputs === "function") syncAbsCreditSnapshotInputs();
+      if (typeof syncAbsCreditSnapshotReadOnly === "function") syncAbsCreditSnapshotReadOnly();
     }
   }
   if (typeof applyProjectRecognitionMarks === "function") applyProjectRecognitionMarks();
@@ -6345,7 +6568,10 @@ function projectPatchFromDmLookup(payload) {
       for (const field of ['className', 'shortName', 'scale', 'sharePct', 'expectedMaturityDate', 'expectedTerm', 'debtRating', 'debtRatingAgency', 'inquiryLow', 'inquiryHigh']) {
         if (!valueHasContent(tranche[field])) continue;
         sourceMap[`abs.tranches.${index}.${field}`] = field === 'className' ? tranche.classNameSource || source
-          : field === 'sharePct' ? tranche.sharePctSource || source : source;
+          : field === 'sharePct' ? tranche.sharePctSource || source
+          : field === 'expectedTerm' ? tranche.expectedTermSource || source
+          : field === 'expectedMaturityDate' ? tranche.expectedMaturityDateSource || source
+          : source;
       }
     });
     if (patch.absInfo.planName) {
@@ -6478,43 +6704,88 @@ function projectPatchFromDmLookup(payload) {
 function projectAbsInfoFromDm(normalized = {}, issueGroup = null) {
   const base = normalizeProjectAbsInfo(normalized.absInfo || {});
   const tranches = Array.isArray(issueGroup?.tranches) ? issueGroup.tranches : [];
-  const absTranches = tranches.length
-    ? tranches.map((tranche) => {
-        const range = parseDmInquiryRange(tranche.inquiryRange);
-        const source = projectSourceFromDmIssueGroup(tranche);
-        return normalizeProjectAbsTranche({
-          className: tranche.trancheLevel,
-          classNameSource: tranche.trancheLevel ? source : "",
-          shortName: tranche.shortName,
-          securityId: tranche.securityId,
-          scale: numberOrNull(tranche.actualScale) ?? numberOrNull(tranche.planScale),
-          sharePct: tranche.sharePct,
-          sharePctSource: Number.isFinite(numberOrNull(tranche.sharePct)) ? source : "",
-          expectedMaturityDate: tranche.expectedMaturityDate,
-          expectedTerm: normalizeDmTenor(tranche.tenor),
-          debtRating: tranche.debtRating,
-          debtRatingAgency: tranche.debtRatingAgency,
-          inquiryLow: range.low,
-          inquiryHigh: range.high,
-          selected: Boolean(tranche.isQueriedInput),
-        });
-      })
-    : base.tranches;
+  const hasNumberedA = tranches.some((tranche) => /\dA\d+$/i.test(String(tranche?.shortName || "")));
+  let absTranches;
+  if (tranches.length) {
+    absTranches = tranches.map((tranche) => {
+      const range = parseDmInquiryRange(tranche.inquiryRange);
+      const source = projectSourceFromDmIssueGroup(tranche);
+      return normalizeProjectAbsTranche({
+        className: tranche.trancheLevel,
+        classNameSource: tranche.trancheLevel ? source : "",
+        shortName: tranche.shortName,
+        securityId: tranche.securityId,
+        scale: numberOrNull(tranche.actualScale) ?? numberOrNull(tranche.planScale),
+        sharePct: tranche.sharePct,
+        sharePctSource: Number.isFinite(numberOrNull(tranche.sharePct)) ? source : "",
+        expectedMaturityDate: tranche.expectedMaturityDate,
+        expectedTerm: normalizeDmTenor(tranche.tenor),
+        debtRating: tranche.debtRating,
+        debtRatingAgency: tranche.debtRatingAgency,
+        inquiryLow: range.low,
+        inquiryHigh: range.high,
+        selected: Boolean(tranche.isQueriedInput) || tranches.length === 1,
+      }, { hasNumberedA });
+    });
+  } else if (base.tranches.length) {
+    absTranches = base.tranches;
+  } else if (normalized.shortName || normalized.securityId) {
+    const range = parseDmInquiryRange(normalized.inquiryRange);
+    const source = normalized.fieldSource?.absInfo
+      ? normalizedProjectFieldSource(normalized, "absInfo")
+      : normalizedProjectFieldSource(normalized, "shortName");
+    absTranches = [normalizeProjectAbsTranche({
+      className: base.selectedClass || "",
+      classNameSource: base.selectedClass ? source : "",
+      shortName: normalized.shortName || "",
+      securityId: normalized.securityId || "",
+      scale: numberOrNull(normalized.issueScaleYi),
+      expectedMaturityDate: normalized.expectedMaturityDate || "",
+      expectedTerm: normalizeDmTenor(normalized.durationText),
+      debtRating: normalized.bondRating || "",
+      debtRatingAgency: normalized.bondRatingAgency || "",
+      inquiryLow: range.low,
+      inquiryHigh: range.high,
+      selected: true,
+    })];
+  } else {
+    absTranches = [];
+  }
+  const bookDate = base.bookDate || issueGroup?.subscribeDate || normalized.subscribeDate || "";
   const totalScale = numberOrNull(base.totalScale)
     ?? numberOrNull(issueGroup?.totalScale)
     ?? sumFinite(absTranches.map((tranche) => tranche.scale));
   const enrichedTranches = absTranches.map((tranche) => {
-    if (Number.isFinite(numberOrNull(tranche.sharePct))) return tranche;
-    const derivedSharePct = calculateAbsTrancheSharePct(tranche.scale, totalScale);
-    return Number.isFinite(derivedSharePct)
-      ? normalizeProjectAbsTranche({ ...tranche, sharePct: derivedSharePct, sharePctSource: "derived" })
+    const patch = {};
+    if (!Number.isFinite(numberOrNull(tranche.sharePct))) {
+      const derivedSharePct = calculateAbsTrancheSharePct(tranche.scale, totalScale);
+      if (Number.isFinite(derivedSharePct)) {
+        patch.sharePct = derivedSharePct;
+        patch.sharePctSource = "derived";
+      }
+    }
+    if (!tranche.expectedTerm && tranche.expectedMaturityDate && bookDate && typeof inferAbsExpectedTermFromDates === "function") {
+      const derivedTerm = inferAbsExpectedTermFromDates(bookDate, tranche.expectedMaturityDate);
+      if (derivedTerm) {
+        patch.expectedTerm = derivedTerm;
+        patch.expectedTermSource = "derived";
+      }
+    } else if (!tranche.expectedMaturityDate && tranche.expectedTerm && bookDate && typeof inferAbsExpectedMaturityDate === "function") {
+      const derivedDate = inferAbsExpectedMaturityDate(tranche.expectedTerm, bookDate);
+      if (derivedDate) {
+        patch.expectedMaturityDate = derivedDate;
+        patch.expectedMaturityDateSource = "derived";
+      }
+    }
+    return Object.keys(patch).length
+      ? normalizeProjectAbsTranche({ ...tranche, ...patch }, { hasNumberedA })
       : tranche;
   });
   return normalizeProjectAbsInfo({
     ...base,
     planName: base.planName || issueGroup?.issueName || normalized.fullName || "",
     totalScale,
-    bookDate: base.bookDate || issueGroup?.subscribeDate || normalized.subscribeDate || "",
+    bookDate,
     tranches: enrichedTranches,
   });
 }
@@ -6834,6 +7105,13 @@ function renderProjectDmAssist(payload) {
   }
   const abs = Boolean(normalized.isAbs || normalized.absInfo || /^(ABS|ABN)$/i.test(String(issueGroup?.instrumentType || "")));
   const usableTranches = !abs && typeof projectDmUsableTranches === "function" ? projectDmUsableTranches(issueGroup) : [];
+  const absTrancheCount = abs
+    ? (Array.isArray(issueGroup?.tranches) && issueGroup.tranches.length
+      ? issueGroup.tranches.length
+      : Array.isArray(normalized.absInfo?.tranches) && normalized.absInfo.tranches.length
+        ? normalized.absInfo.tranches.length
+        : (normalized.shortName || normalized.securityId ? 1 : 0))
+    : 0;
   const multiTranche = usableTranches.length > 1;
   const formatTenor = (value) => typeof normalizeDmTenor === "function" ? normalizeDmTenor(value) : String(value || "").trim();
   const summaryShortName = multiTranche && typeof compactProjectShortNames === "function" && typeof uniqueNonEmpty === "function"
@@ -6855,6 +7133,7 @@ function renderProjectDmAssist(payload) {
     !abs && summaryDuration ? `期限 ${summaryDuration}` : "",
     Number.isFinite(summaryScale) ? `规模 ${formatNumber(summaryScale)}亿` : "",
     summaryInquiry ? `区间 ${summaryInquiry}` : "",
+    abs && absTrancheCount === 1 ? "仅查到单档，其余分档可手动补充" : "",
   ].filter(Boolean);
   output.innerHTML = `
     <div class="project-dm-assist-head">
@@ -7376,9 +7655,12 @@ function ensureAbsInfo(projectValue) {
 
 function normalizeProjectAbsInfo(input = {}) {
   const creditApprovalId = String(input.creditApprovalId || "").trim();
+  const rawTranches = Array.isArray(input.tranches) ? input.tranches : [];
+  const hasNumberedA = rawTranches.some((tranche) => /\dA\d+$/i.test(String(tranche?.shortName || "")));
   return {
     planName: String(input.planName || "").trim(),
     totalScale: numberOrNull(input.totalScale),
+    totalScaleSource: String(input.totalScaleSource || "").trim(),
     bookDate: String(input.bookDate || "").trim(),
     selectedClass: String(input.selectedClass || "").trim(),
     underlyingAsset: String(input.underlyingAsset || "").trim(),
@@ -7399,28 +7681,34 @@ function normalizeProjectAbsInfo(input = {}) {
     applicationAmount: numberOrNull(input.applicationAmount),
     recommendedAmount: numberOrNull(input.recommendedAmount),
     source: String(input.source || "").trim(),
-    tranches: Array.isArray(input.tranches) ? input.tranches.map(normalizeProjectAbsTranche) : [],
+    tranches: rawTranches.map((tranche) => normalizeProjectAbsTranche(tranche, { hasNumberedA })),
   };
 }
 
-function normalizeProjectAbsTranche(input = {}) {
+function normalizeProjectAbsTranche(input = {}, options = {}) {
   const shortName = String(input.shortName || "").trim();
   const explicitClassName = String(input.className || input.trancheLevel || input.absClassName || "").trim();
-  const inferredClassName = !explicitClassName || explicitClassName === "优先级"
-    ? inferAbsClassNameFromShortName(shortName)
+  const inferredClassName = (!explicitClassName || explicitClassName === "优先级") && typeof inferAbsClassNameFromShortName === "function"
+    ? inferAbsClassNameFromShortName(shortName, { hasNumberedA: Boolean(options?.hasNumberedA) })
     : "";
+  const resolvedClassName = (!explicitClassName || explicitClassName === "优先级") && inferredClassName
+    ? inferredClassName
+    : explicitClassName;
   return {
     id: input.id || crypto.randomUUID(),
-    className: explicitClassName || inferredClassName,
-    classNameSource: String(inferredClassName ? "derived" : input.classNameSource || "").trim(),
+    className: resolvedClassName,
+    classNameSource: String(resolvedClassName !== explicitClassName ? "derived" : input.classNameSource || "").trim(),
     shortName,
     securityId: String(input.securityId || input.securityCode || "").trim(),
     scale: numberOrNull(input.scale ?? input.actualScale ?? input.planScale ?? input.issueScale),
     sharePct: numberOrNull(input.sharePct),
     sharePctSource: String(input.sharePctSource || "").trim(),
     expectedMaturityDate: String(input.expectedMaturityDate || "").trim(),
+    expectedMaturityDateSource: String(input.expectedMaturityDateSource || "").trim(),
     expectedTerm: String(input.expectedTerm || input.tenor || "").trim(),
+    expectedTermSource: String(input.expectedTermSource || "").trim(),
     debtRating: String(input.debtRating || "").trim().toUpperCase(),
+    debtRatingSource: String(input.debtRatingSource || "").trim(),
     debtRatingAgency: String(input.debtRatingAgency || "").trim(),
     inquiryLow: numberOrNull(input.inquiryLow),
     inquiryHigh: numberOrNull(input.inquiryHigh),
@@ -7484,17 +7772,41 @@ function fillAbsFields() {
   syncAbsCreditSnapshotReadOnly();
 }
 
-function updateAbsInfoFromInputs() {
+function updateAbsInfoFromInputs(changedInput = null) {
   const absInfo = ensureAbsInfo(project);
+  const changedField = changedInput?.dataset?.absField || "";
   $$("[data-abs-field]").forEach((input) => {
     const field = input.dataset.absField;
     absInfo[field] = input.type === "number" ? numberOrNull(input.value) : input.value.trim();
   });
-  project.instrumentType = project.instrumentType || "ABS";
-  if (absInfo.planName && !project.fullName) project.fullName = absInfo.planName;
-  if (Number.isFinite(numberOrNull(absInfo.totalScale)) && !Number.isFinite(numberOrNull(project.issueScale))) {
-    project.issueScale = absInfo.totalScale;
+  if (changedField === "totalScale") {
+    absInfo.totalScaleSource = Number.isFinite(numberOrNull(absInfo.totalScale)) ? "manual" : "";
   }
+  project.instrumentType = project.instrumentType || "ABS";
+  if (absInfo.planName) {
+    project.fullName = absInfo.planName;
+    const fullNameInput = $('[data-project-field="fullName"]');
+    if (fullNameInput && fullNameInput !== document.activeElement) fullNameInput.value = absInfo.planName;
+  }
+  if (Number.isFinite(numberOrNull(absInfo.totalScale))) {
+    project.issueScale = absInfo.totalScale;
+    const scaleInput = $('[data-project-field="issueScale"]');
+    if (scaleInput && scaleInput !== document.activeElement) scaleInput.value = absInfo.totalScale;
+  }
+}
+
+function recomputeAbsTotalScaleIfAuto(absInfo) {
+  if (!absInfo) return;
+  if (absInfo.totalScaleSource === "manual" && Number.isFinite(numberOrNull(absInfo.totalScale))) return;
+  const computed = sumFinite((absInfo.tranches || []).map((tranche) => tranche.scale));
+  if (!Number.isFinite(computed)) return;
+  absInfo.totalScale = computed;
+  absInfo.totalScaleSource = "derived";
+  project.issueScale = computed;
+  const totalScaleInput = $('[data-abs-field="totalScale"]');
+  if (totalScaleInput && totalScaleInput !== document.activeElement) totalScaleInput.value = computed;
+  const projectScaleInput = $('[data-project-field="issueScale"]');
+  if (projectScaleInput && projectScaleInput !== document.activeElement) projectScaleInput.value = computed;
 }
 
 function syncAbsCreditEnhancerIdentity() {
@@ -7784,20 +8096,67 @@ function syncAbsCreditSnapshotReadOnly() {
   });
 }
 
+function renderAbsTrancheSelectionSummary() {
+  const summaryEl = $("#absTrancheSelectionSummary");
+  if (!summaryEl) return;
+  const absInfo = ensureAbsInfo(project);
+  const tranches = Array.isArray(absInfo.tranches) ? absInfo.tranches : [];
+  if (!tranches.length) {
+    summaryEl.hidden = true;
+    summaryEl.textContent = "";
+    summaryEl.classList.remove("is-warning");
+    return;
+  }
+  const selected = tranches.filter((tranche) => tranche.selected);
+  const selectedScale = sumFinite(selected.map((tranche) => tranche.scale));
+  const approvalRatio = numberOrNull(absInfo.approvalRatio);
+  const parts = [`已选 ${selected.length} / ${tranches.length} 档`];
+  if (Number.isFinite(selectedScale)) {
+    parts.push(`合计 ${formatNumber(selectedScale)} 亿`);
+    if (Number.isFinite(approvalRatio) && approvalRatio > 0) {
+      const rawCap = selectedScale * approvalRatio / 100;
+      const cap = typeof floorInvestmentAmount === "function" ? floorInvestmentAmount(rawCap) : round(rawCap, 4);
+      parts.push(`按 ${formatNumber(approvalRatio)}% 上限 ${formatNumber(cap)} 亿`);
+    }
+  }
+  const warnings = [];
+  const allShares = tranches.map((tranche) => numberOrNull(tranche.sharePct));
+  if (allShares.every(Number.isFinite)) {
+    const shareSum = round(allShares.reduce((sum, value) => sum + value, 0), 2);
+    if (Math.abs(shareSum - 100) > 0.5) {
+      warnings.push(`分档占比合计 ${formatNumber(shareSum)}%，请核对总规模`);
+    }
+  } else {
+    const allScales = tranches.map((tranche) => numberOrNull(tranche.scale));
+    const totalScale = numberOrNull(absInfo.totalScale);
+    if (allScales.every(Number.isFinite) && Number.isFinite(totalScale) && totalScale > 0) {
+      const scaleSum = round(allScales.reduce((sum, value) => sum + value, 0), 4);
+      if (Math.abs(scaleSum - totalScale) > 0.005) {
+        warnings.push(`分档规模合计 ${formatNumber(scaleSum)} 亿与总规模 ${formatNumber(totalScale)} 亿不一致`);
+      }
+    }
+  }
+  summaryEl.hidden = false;
+  summaryEl.classList.toggle("is-warning", warnings.length > 0);
+  summaryEl.textContent = [...parts, ...warnings].join(" · ");
+}
+
 function renderAbsTrancheFields() {
   const rows = $("#absTrancheRows");
   if (!rows) return;
   const absInfo = ensureAbsInfo(project);
   rows.innerHTML = absInfo.tranches.length
-    ? absInfo.tranches.map((tranche, index) => `
-      <div class="abs-tranche-row ${tranche.selected ? "is-selected" : ""}" data-abs-tranche-index="${index}">
+    ? absInfo.tranches.map((tranche, index) => {
+      const subordinate = typeof isSubordinateAbsTranche === "function" && isSubordinateAbsTranche(tranche);
+      return `
+      <div class="abs-tranche-row ${tranche.selected ? "is-selected" : ""} ${subordinate ? "is-subordinate" : ""}" data-abs-tranche-index="${index}">
         <div class="abs-tranche-row-head">
           <label class="abs-invest-switch">
             <input data-abs-tranche-field="selected" type="checkbox" ${tranche.selected ? "checked" : ""}>
             <span>本次投资</span>
           </label>
           <div class="abs-tranche-title">
-            <strong>${escapeHtml(tranche.shortName || tranche.className || `分档 ${index + 1}`)}</strong>
+            <strong>${escapeHtml(tranche.shortName || tranche.className || `分档 ${index + 1}`)}${subordinate ? '<em class="abs-tranche-sub-tag">次级</em>' : ""}</strong>
             <span>${escapeHtml([tranche.className, tranche.securityId].filter(Boolean).join(" · ") || "补充分档要素")}</span>
           </div>
           <button class="text-button" type="button" data-remove-abs-tranche="${index}">移除</button>
@@ -7818,8 +8177,10 @@ function renderAbsTrancheFields() {
           <label class="abs-tranche-field">利率上限（%）<input data-abs-tranche-field="inquiryHigh" type="number" step="0.0001" value="${escapeAttribute(tranche.inquiryHigh ?? "")}"></label>
         </div>
       </div>
-    `).join("")
+    `;
+    }).join("")
     : '<div class="empty compact">暂无 ABS 分档，读取债券资料后会自动带入，也可手工增加。</div>';
+  renderAbsTrancheSelectionSummary();
 }
 
 function updateAbsTranchesFromInputs(changedInput = null) {
@@ -7827,12 +8188,16 @@ function updateAbsTranchesFromInputs(changedInput = null) {
   const changedCard = changedInput?.closest?.("[data-abs-tranche-index]");
   const changedIndex = Number(changedCard?.dataset?.absTrancheIndex);
   const changedField = changedInput?.dataset?.absTrancheField || "";
-  absInfo.tranches = [...$("#absTrancheRows").querySelectorAll("[data-abs-tranche-index]")].map((card, index) => {
+  const cards = [...$("#absTrancheRows").querySelectorAll("[data-abs-tranche-index]")];
+  const rawValues = cards.map((card, index) => {
     const existing = absInfo.tranches[index] || {};
     const values = {
       id: existing.id,
       classNameSource: existing.classNameSource || "",
       sharePctSource: existing.sharePctSource || "",
+      expectedMaturityDateSource: existing.expectedMaturityDateSource || "",
+      expectedTermSource: existing.expectedTermSource || "",
+      debtRatingSource: existing.debtRatingSource || "",
     };
     card.querySelectorAll("[data-abs-tranche-field]").forEach((input) => {
       values[input.dataset.absTrancheField] = input.type === "checkbox"
@@ -7843,16 +8208,24 @@ function updateAbsTranchesFromInputs(changedInput = null) {
     });
     if (index === changedIndex && changedField === "className") values.classNameSource = "manual";
     if (index === changedIndex && changedField === "sharePct") values.sharePctSource = "manual";
-    return normalizeProjectAbsTranche(values);
+    if (index === changedIndex && changedField === "expectedMaturityDate") values.expectedMaturityDateSource = "manual";
+    if (index === changedIndex && changedField === "expectedTerm") values.expectedTermSource = "manual";
+    if (index === changedIndex && changedField === "debtRating") values.debtRatingSource = "manual";
+    return values;
   });
+  const hasNumberedA = rawValues.some((item) => /\dA\d+$/i.test(String(item.shortName || "")));
+  absInfo.tranches = rawValues.map((values) => normalizeProjectAbsTranche(values, { hasNumberedA }));
   project.instrumentType = project.instrumentType || "ABS";
 }
 
 function refreshDerivedAbsTrancheFields(absInfo) {
   const totalScale = numberOrNull(absInfo?.totalScale);
-  absInfo.tranches = (absInfo?.tranches || []).map((tranche) => {
-    const inferredClassName = inferAbsClassNameFromShortName(tranche.shortName);
-    const classPatch = (!tranche.className || tranche.classNameSource === "derived") && inferredClassName
+  const bookDate = String(absInfo?.bookDate || "").trim();
+  const tranches = absInfo?.tranches || [];
+  const hasNumberedA = tranches.some((tranche) => /\dA\d+$/i.test(String(tranche.shortName || "")));
+  absInfo.tranches = tranches.map((tranche) => {
+    const inferredClassName = inferAbsClassNameFromShortName(tranche.shortName, { hasNumberedA });
+    const classPatch = (!tranche.className || tranche.className === "优先级" || tranche.classNameSource === "derived") && inferredClassName
       ? { className: inferredClassName, classNameSource: "derived" }
       : {};
     const derivedSharePct = calculateAbsTrancheSharePct(tranche.scale, totalScale);
@@ -7860,28 +8233,60 @@ function refreshDerivedAbsTrancheFields(absInfo) {
       && Number.isFinite(derivedSharePct)
       ? { sharePct: derivedSharePct, sharePctSource: "derived" }
       : {};
-    return normalizeProjectAbsTranche({ ...tranche, ...classPatch, ...sharePatch });
+    let termPatch = {};
+    let datePatch = {};
+    if (bookDate) {
+      if ((!tranche.expectedTerm || tranche.expectedTermSource === "derived")
+        && tranche.expectedMaturityDate
+        && tranche.expectedMaturityDateSource !== "derived"
+        && typeof inferAbsExpectedTermFromDates === "function") {
+        const derivedTerm = inferAbsExpectedTermFromDates(bookDate, tranche.expectedMaturityDate);
+        if (derivedTerm) termPatch = { expectedTerm: derivedTerm, expectedTermSource: "derived" };
+      } else if ((!tranche.expectedMaturityDate || tranche.expectedMaturityDateSource === "derived")
+        && tranche.expectedTerm
+        && tranche.expectedTermSource !== "derived"
+        && typeof inferAbsExpectedMaturityDate === "function") {
+        const derivedDate = inferAbsExpectedMaturityDate(tranche.expectedTerm, bookDate);
+        if (derivedDate) datePatch = { expectedMaturityDate: derivedDate, expectedMaturityDateSource: "derived" };
+      }
+    }
+    return normalizeProjectAbsTranche({ ...tranche, ...classPatch, ...sharePatch, ...termPatch, ...datePatch }, { hasNumberedA });
   });
 }
 
 function syncDerivedAbsTrancheInputs() {
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
   const cards = [...$("#absTrancheRows").querySelectorAll("[data-abs-tranche-index]")];
   cards.forEach((card, index) => {
     const tranche = project.absInfo?.tranches?.[index];
     if (!tranche) return;
     const classInput = card.querySelector('[data-abs-tranche-field="className"]');
     const shareInput = card.querySelector('[data-abs-tranche-field="sharePct"]');
-    if (classInput && tranche.classNameSource === "derived") {
+    const termInput = card.querySelector('[data-abs-tranche-field="expectedTerm"]');
+    const dateInput = card.querySelector('[data-abs-tranche-field="expectedMaturityDate"]');
+    if (classInput && classInput !== activeEl && tranche.classNameSource === "derived") {
       classInput.value = tranche.className;
       const mark = recognitionMark("success", "分档级别已由简称推导", "derived");
       projectRecognitionMarks[`abs.tranches.${index}.className`] = mark;
       setRecognitionForInput(classInput, mark);
     }
-    if (shareInput && tranche.sharePctSource === "derived") {
+    if (shareInput && shareInput !== activeEl && tranche.sharePctSource === "derived") {
       shareInput.value = tranche.sharePct ?? "";
       const mark = recognitionMark("success", "分档占比已按分档规模与总规模计算", "derived");
       projectRecognitionMarks[`abs.tranches.${index}.sharePct`] = mark;
       setRecognitionForInput(shareInput, mark);
+    }
+    if (termInput && termInput !== activeEl && tranche.expectedTermSource === "derived") {
+      termInput.value = tranche.expectedTerm;
+      const mark = recognitionMark("success", "预期期限已由簿记日与预期到期日推算", "derived");
+      projectRecognitionMarks[`abs.tranches.${index}.expectedTerm`] = mark;
+      setRecognitionForInput(termInput, mark);
+    }
+    if (dateInput && dateInput !== activeEl && tranche.expectedMaturityDateSource === "derived") {
+      dateInput.value = tranche.expectedMaturityDate;
+      const mark = recognitionMark("success", "预期到期日已由簿记日与预期期限推算", "derived");
+      projectRecognitionMarks[`abs.tranches.${index}.expectedMaturityDate`] = mark;
+      setRecognitionForInput(dateInput, mark);
     }
   });
 }

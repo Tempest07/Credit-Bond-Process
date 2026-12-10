@@ -1,4 +1,4 @@
-import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261210v554";
+import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261210v5541";
 
 export const DEFAULT_STATE = {
   version: 5,
@@ -419,6 +419,16 @@ export function expandCombinedShortNames(value = "") {
   const parts = core.split("/").map((part) => part.trim()).filter(Boolean);
   if (parts.length <= 1) return [text];
   const first = parts[0];
+  const absTrancheBase = first.match(/^(.*?\d)([A-Z]\d+)$/i);
+  if (absTrancheBase && /[\p{Script=Han}A-Z]/iu.test(absTrancheBase[1])
+    && parts.slice(1).every((part) => /^(?:[A-Z]\d*|\d+|次|次级|劣|劣后|SUB)$/iu.test(part))) {
+    const letterPrefix = absTrancheBase[2][0].toUpperCase();
+    return [first, ...parts.slice(1).map((part) => {
+      if (/^\d+$/.test(part)) return `${absTrancheBase[1]}${letterPrefix}${part}`;
+      if (/^[A-Z]\d*$/i.test(part)) return `${absTrancheBase[1]}${part.toUpperCase()}`;
+      return `${absTrancheBase[1]}${part}`;
+    })].map((name) => name + label);
+  }
   const numberBase = first.match(/^(.*?)(\d{1,3})$/);
   if (numberBase && /[\p{Script=Han}A-Z]/iu.test(numberBase[1]) && parts.slice(1).every((part) => /^\d{1,3}$/.test(part))) {
     const width = numberBase[2].length;
@@ -430,7 +440,7 @@ export function expandCombinedShortNames(value = "") {
     return [first, ...parts.slice(1).map((part) => `${letterBase[1]}${part.toUpperCase()}`)]
       .map((name) => name + label);
   }
-  if (parts.every((part) => /^\d{2}[\p{Script=Han}A-Z].*\d[A-Z]*$/iu.test(part))) {
+  if (parts.every((part) => /^\d{2}[\p{Script=Han}A-Z].*\d(?:[A-Z]\d*|[A-Z]|次|劣|SUB)?$/iu.test(part))) {
     return parts.map((name) => name + label);
   }
   return [text];
@@ -632,15 +642,25 @@ function normalizeAbsClassName(value = "") {
   return `${text}级`;
 }
 
-export function inferAbsClassNameFromShortName(shortName = "") {
-  const text = String(shortName || "").trim().toUpperCase();
-  const explicitPriority = text.match(/A(\d+)$/)?.[1] || "";
-  if (explicitPriority) return `优先A${Number(explicitPriority)}级`;
+export function inferAbsClassNameFromShortName(shortName = "", { hasNumberedA = false } = {}) {
+  const raw = String(shortName || "").trim();
+  const text = raw.toUpperCase();
+  if (!text) return "";
+  if (/(?:次级?|劣后?|SUB)$/i.test(raw)) return "次级";
+  if (/夹层级?$/i.test(raw)) return "夹层";
+  const explicitPriority = text.match(/(?:优(?:先)?)?([ABC])(\d+)$/i);
+  if (explicitPriority) return `优先${explicitPriority[1].toUpperCase()}${Number(explicitPriority[2])}级`;
   const suffix = text.match(/\d([ABC])$/)?.[1] || "";
   if (suffix === "A") return "优先A1级";
-  if (suffix === "B") return "优先A2级";
-  if (suffix === "C") return "次级";
+  if (suffix === "B") return hasNumberedA ? "优先B级" : "优先A2级";
+  if (suffix === "C") return hasNumberedA ? "优先C级" : "次级";
   return "";
+}
+
+export function isSubordinateAbsTranche(tranche = {}) {
+  const className = String(tranche?.className || tranche?.trancheLevel || tranche?.absClassName || "").trim();
+  const shortName = String(tranche?.shortName || "").trim();
+  return /(次级|劣后|夹层)/.test(className) || /(?:次级?|劣后?|夹层|SUB)$/i.test(shortName);
 }
 
 function formatAbsDate(value = "") {
@@ -1011,6 +1031,13 @@ export function findIssuerByIdentity(name, issuers = []) {
 }
 
 export function matchProjectIssuer(project = {}, issuers = []) {
+  if (isAbsProject(project)) {
+    const enhancer = String(project?.absInfo?.creditEnhancementParty || "").trim();
+    if (enhancer) {
+      const matchedEnhancer = findIssuerByIdentity(enhancer, issuers);
+      if (matchedEnhancer) return matchedEnhancer;
+    }
+  }
   return String(project?.issuerName || "").trim()
     ? findIssuerByIdentity(project.issuerName, issuers)
     : findIssuer(project?.shortName || "", issuers);
@@ -1456,7 +1483,7 @@ function formatAbsTrancheSentence(tranches = [], abs = {}) {
   }).join("；");
 }
 
-function inferAbsExpectedMaturityDate(expectedTerm = "", bookDate = "") {
+export function inferAbsExpectedMaturityDate(expectedTerm = "", bookDate = "") {
   const base = formatAbsDate(bookDate);
   const term = String(expectedTerm || "").trim().toUpperCase();
   if (!base || !term) return "";
@@ -1477,6 +1504,19 @@ function inferAbsExpectedMaturityDate(expectedTerm = "", bookDate = "") {
     return "";
   }
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+}
+
+export function inferAbsExpectedTermFromDates(bookDate = "", expectedMaturityDate = "") {
+  const start = formatAbsDate(bookDate);
+  const end = formatAbsDate(expectedMaturityDate);
+  if (!start || !end) return "";
+  const startMs = Date.parse(`${start}T00:00:00Z`);
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return "";
+  const days = Math.round((endMs - startMs) / 86400000);
+  if (days < 365) return `${days}D`;
+  const years = round(days / 365, 2);
+  return `${years}Y`;
 }
 
 function formatAbsRatingSentence(tranches = []) {

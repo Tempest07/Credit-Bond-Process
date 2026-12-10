@@ -333,11 +333,20 @@ async function primary(input,client){
   const scopeNames=explicitNames.length
     ?explicitNames
     :[...(client.scope?.names||[])].flatMap(value=>input.issuerFullName?siblingTrancheNames(value):[value]);
-  const names=[...new Set([...explicitNames,...scopeNames])].slice(0,20),rows=[];
+  const confirmedAbsNames=new Set(
+    [...(client.scope?.basicByCode?.values()||[])]
+      .filter(row=>compact(row?.qbBondTypeCode)==='ABS')
+      .map(row=>compact(row?.secShortName))
+      .filter(Boolean),
+  );
+  const names=[...new Set([...explicitNames,...scopeNames])]
+    .filter(name=>!confirmedAbsNames.has(compact(name)))
+    .slice(0,20);
   if(!names.length)return [];
   const start=date(input.startDate),end=date(input.endDate)||client.today;
-  for(const name of names){
+  const perName=await Promise.all(names.map(async name=>{
     const found=await client.query('creditBondIssueInfo',{sec_shrt_nm:name});
+    const matched=[];
     for(const item of found){
       if(compact(item.sec_shrt_nm)!==compact(name))continue;
       if(input.issuerFullName&&compact(item.inst_nm)!==compact(input.issuerFullName))continue;
@@ -362,10 +371,11 @@ async function primary(input,client){
       const amount=number(item.tot_actl_iss_amt);if(amount!==null&&amount>=0){row.actuIssueAmount=amount*10000;row._qb.fieldMap.actuIssueAmount='tot_actl_iss_amt(亿元×10000→万元)';row._qb.units.actuIssueAmount='万元';}
       const planned=typeof item.pln_iss_sz==='string'?item.pln_iss_sz.match(/^\s*(\d+(?:\.\d+)?)\s*亿\s*$/):null;
       if(planned){row.planIssueAmount=Number(planned[1])*10000;row._qb.fieldMap.planIssueAmount='pln_iss_sz(明确亿单位×10000→万元)';row._qb.units.planIssueAmount='万元';}
-      rows.push(row);
+      matched.push(row);
     }
-  }
-  return rows;
+    return matched;
+  }));
+  return perName.flat();
 }
 
 async function queryPaged(client,api,params,pageSize,maxPages=5){

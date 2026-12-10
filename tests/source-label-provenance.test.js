@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { durationParts, durationToDays, normalizeBondFullNameForProject, calculateAbsTrancheSharePct, inferAbsClassNameFromShortName,
+  inferAbsExpectedMaturityDate, inferAbsExpectedTermFromDates,
   applyIssuerCommonFields, replaceProjectWithDmLookup, findIssuer, matchProjectIssuer, isAbsProject, normalizeIssuer, generateOpinion } from '../core.js';
 import { normalizeLookupPayload } from '../bond-identity.js';
 import { dataProviderLabel } from '../market-data-source.js';
@@ -19,7 +20,7 @@ function load(context, names) {
 function projectHarness() {
   let nextId = 0;
   const context = vm.createContext({ normalizeLookupPayload, durationParts, durationToDays, normalizeBondFullNameForProject,
-    calculateAbsTrancheSharePct, inferAbsClassNameFromShortName, dataProviderLabel,
+    calculateAbsTrancheSharePct, inferAbsClassNameFromShortName, inferAbsExpectedMaturityDate, inferAbsExpectedTermFromDates, dataProviderLabel,
     crypto: { randomUUID: () => `test-${++nextId}` }, normalizeGuaranteeInfo: () => ({ guarantors: [] }) });
   load(context, ['projectPatchFromDmLookup', 'checkedDmLookupPayload', 'projectDmUsableTranches', 'sortProjectDmTranches',
     'compactProjectShortNames', 'projectCompactShortNameParts', 'compareProjectShortNameOrder', 'projectShortNameSortParts',
@@ -356,4 +357,79 @@ test('Stage 2 enrichment upgrades Stage 1 cloud ratings, recalculates credit rat
   assert.equal(context.project.guaranteeInfo.guarantors[0].ratingAgency, '中诚信国际');
   assert.equal(context.project.guaranteeInfo.guarantors[1].name, '手动担保公司');
   assert.equal(context.project.guaranteeInfo.guarantors[1].source, 'manual');
+});
+
+test('ABS single-tranche fallback, placeholder 优先级 overwrite, and Stage-2 tranche rating merge preserve manual edits', () => {
+  const context = projectHarness();
+  // 1) normalizeProjectAbsTranche overwrites placeholder "优先级" with inferred "优先A1级"
+  const normalizedTranche = context.normalizeProjectAbsTranche({ className: '优先级', shortName: '26HX2A1' });
+  assert.equal(normalizedTranche.className, '优先A1级');
+  assert.equal(normalizedTranche.classNameSource, 'derived');
+
+  // 2) projectAbsInfoFromDm single-tranche fallback when issueGroup is absent
+  const absInfo = context.projectAbsInfoFromDm({
+    isAbs: true,
+    shortName: '26HX2A1',
+    securityId: '273622.SH',
+    fullName: '西部-中泰-核信租赁2期资产支持专项计划',
+    subscribeDate: '2026-12-15',
+    expectedMaturityDate: '2027-12-15',
+    issueScaleYi: 2.5,
+  }, null);
+  assert.equal(absInfo.tranches.length, 1);
+  assert.equal(absInfo.tranches[0].shortName, '26HX2A1');
+  assert.equal(absInfo.tranches[0].className, '优先A1级');
+  assert.equal(absInfo.tranches[0].selected, true);
+  assert.equal(absInfo.tranches[0].expectedTerm, '1Y');
+  assert.equal(absInfo.tranches[0].expectedTermSource, 'derived');
+
+  // 3) Stage-2 enrichment merges absTrancheRatings and preserves manual edits & focused inputs
+  const inputs = new Map([
+    ['#absTrancheRows [data-abs-tranche-index="0"] [data-abs-tranche-field="debtRating"]', { value: '' }],
+    ['#absTrancheRows [data-abs-tranche-index="1"] [data-abs-tranche-field="debtRating"]', { value: '' }],
+    ['#absTrancheRows [data-abs-tranche-index="2"] [data-abs-tranche-field="debtRating"]', { value: '' }],
+  ]);
+  const enrichCtx = appliedProjectHarness();
+  enrichCtx.document = { activeElement: inputs.get('#absTrancheRows [data-abs-tranche-index="2"] [data-abs-tranche-field="debtRating"]') };
+  enrichCtx.$ = (sel) => inputs.get(sel) || { value: '' };
+  load(enrichCtx, ['applyDmLookupEnrichmentToCurrentProject']);
+
+  enrichCtx.project = {
+    instrumentType: 'ABS',
+    shortName: '26HX2A1',
+    commonFieldSources: {},
+    absInfo: {
+      planName: '西部-中泰-核信租赁2期资产支持专项计划',
+      tranches: [
+        { shortName: '26HX2A1', securityId: '273622.SH', className: '优先A1级', debtRating: '', debtRatingAgency: '', debtRatingSource: '', selected: true },
+        { shortName: '26HX2A2', securityId: '273623.SH', className: '优先A2级', debtRating: 'AA+', debtRatingAgency: '手动', debtRatingSource: 'manual', selected: false },
+        { shortName: '26HX2B', securityId: '273624.SH', className: '优先B级', debtRating: '', debtRatingAgency: '', debtRatingSource: '', selected: false },
+      ],
+    },
+  };
+  const updated = enrichCtx.applyDmLookupEnrichmentToCurrentProject({
+    ok: true,
+    stage: 'enrich',
+    normalized: {
+      isAbs: true,
+      shortName: '26HX2A1',
+      securityId: '273622.SH',
+      absTrancheRatings: {
+        '273622.SH': { shortName: '26HX2A1', securityId: '273622.SH', debtRating: 'AAA', debtRatingAgency: '中诚信国际', provider: 'QB' },
+        '273623.SH': { shortName: '26HX2A2', securityId: '273623.SH', debtRating: 'AAA', debtRatingAgency: '中诚信国际', provider: 'QB' },
+        '273624.SH': { shortName: '26HX2B', securityId: '273624.SH', debtRating: 'AA+', debtRatingAgency: '中诚信国际', provider: 'QB' },
+      },
+    },
+  });
+  assert.equal(updated, true);
+  assert.equal(enrichCtx.project.absInfo.tranches[0].debtRating, 'AAA');
+  assert.equal(enrichCtx.project.absInfo.tranches[0].debtRatingAgency, '中诚信国际');
+  assert.equal(enrichCtx.projectRecognitionMarks['abs.tranches.0.debtRating'].source, 'qb');
+  assert.equal(inputs.get('#absTrancheRows [data-abs-tranche-index="0"] [data-abs-tranche-field="debtRating"]').value, 'AAA');
+  // Manual edit on tranche 1 survives untouched
+  assert.equal(enrichCtx.project.absInfo.tranches[1].debtRating, 'AA+');
+  assert.equal(enrichCtx.project.absInfo.tranches[1].debtRatingSource, 'manual');
+  // Focused DOM element on tranche 2 is not clobbered even though model updated
+  assert.equal(enrichCtx.project.absInfo.tranches[2].debtRating, 'AA+');
+  assert.equal(inputs.get('#absTrancheRows [data-abs-tranche-index="2"] [data-abs-tranche-field="debtRating"]').value, '');
 });

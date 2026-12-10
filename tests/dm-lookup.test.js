@@ -3453,3 +3453,281 @@ test("uncoded pre-issue bond overlaps companyRating and outstanding peer implied
     globalThis.fetch = originalFetch;
   }
 });
+
+test("ABS lookup discovers same-plan sibling tranches via outstanding-bonds + batched basic-info, sorts by seniority, and skips originator peer implied rating", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  const basicBatchSizes = [];
+  let impliedCalled = false;
+  const hxRows = {
+    "273622.SH": {
+      security_id: "273622.SH",
+      sec_short_name: "26HX2A1",
+      sec_full_name: "西部-中泰-核信租赁2期资产支持专项计划优先A1级资产支持证券",
+      issuer_name: "陕西核信融资租赁有限公司",
+      bond_typ: "ABS",
+      subscribe_date: "2026-12-15",
+      expected_maturity_date: "2027-07-15",
+      guarantor: "中陕核工业集团有限公司",
+      qbBondTypeCode: "ABS",
+      qbBondSubtypeCode: "AMP",
+      qbRatingAugmentCode: "GUA",
+      qbOfferingTypeCode: "PRI",
+      qbListedMarketCode: "SSE",
+    },
+    "273623.SH": {
+      security_id: "273623.SH",
+      sec_short_name: "26HX2A2",
+      sec_full_name: "西部-中泰-核信租赁2期资产支持专项计划优先A2级资产支持证券",
+      issuer_name: "陕西核信融资租赁有限公司",
+      bond_typ: "ABS",
+      subscribe_date: "2026-12-15",
+      expected_maturity_date: "2028-07-15",
+      guarantor: "中陕核工业集团有限公司",
+      qbBondTypeCode: "ABS",
+      qbBondSubtypeCode: "AMP",
+      qbRatingAugmentCode: "GUA",
+      qbOfferingTypeCode: "PRI",
+      qbListedMarketCode: "SSE",
+    },
+    "273624.SH": {
+      security_id: "273624.SH",
+      sec_short_name: "26HX2B",
+      sec_full_name: "西部-中泰-核信租赁2期资产支持专项计划优先B级资产支持证券",
+      issuer_name: "陕西核信融资租赁有限公司",
+      bond_typ: "ABS",
+      subscribe_date: "2026-12-15",
+      expected_maturity_date: "2029-01-15",
+      guarantor: "中陕核工业集团有限公司",
+      qbBondTypeCode: "ABS",
+      qbBondSubtypeCode: "AMP",
+      qbRatingAugmentCode: "GUA",
+      qbOfferingTypeCode: "PRI",
+      qbListedMarketCode: "SSE",
+    },
+    "273625.SH": {
+      security_id: "273625.SH",
+      sec_short_name: "26HX2次",
+      sec_full_name: "西部-中泰-核信租赁2期资产支持专项计划次级资产支持证券",
+      issuer_name: "陕西核信融资租赁有限公司",
+      bond_typ: "ABS",
+      subscribe_date: "2026-12-15",
+      expected_maturity_date: "2029-07-15",
+      guarantor: "中陕核工业集团有限公司",
+      qbBondTypeCode: "ABS",
+      qbBondSubtypeCode: "AMP",
+      qbRatingAugmentCode: "GUA",
+      qbOfferingTypeCode: "PRI",
+      qbListedMarketCode: "SSE",
+    },
+  };
+
+  globalThis.fetch = async (url, init) => {
+    const requestUrl = String(url);
+    const request = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = [];
+    if (requestUrl.includes("/bond/basic-info/info")) {
+      if (Array.isArray(request.securityIdList) && request.securityIdList.length) {
+        basicBatchSizes.push(request.securityIdList.length);
+        data = request.securityIdList.map((code) => hxRows[code]).filter(Boolean);
+      } else {
+        const names = request.secShortNameList || [];
+        data = Object.values(hxRows).filter((row) => names.includes(row.sec_short_name));
+      }
+    } else if (requestUrl.includes("/bond/primary/data")) {
+      data = { list: [] };
+    } else if (requestUrl.includes("/bond/basic-info/outstanding-bonds")) {
+      data = {
+        list: [
+          { security_id: "273625.SH", sec_short_name: "26HX2次", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", subscribe_date: "2026-12-15" },
+          { security_id: "273624.SH", sec_short_name: "26HX2B", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", subscribe_date: "2026-12-15" },
+          { security_id: "273623.SH", sec_short_name: "26HX2A2", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", subscribe_date: "2026-12-15" },
+          { security_id: "273622.SH", sec_short_name: "26HX2A1", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", subscribe_date: "2026-12-15" },
+          { security_id: "269999.SH", sec_short_name: "25HX1A1", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", subscribe_date: "2025-10-10" },
+        ],
+      };
+    } else if (requestUrl.includes("/bond/analysis/implied-rating")) {
+      impliedCalled = true;
+      data = [{ security_id: "273622.SH", rating_date: "2026-12-09", cb_implied_rating: "AA+" }];
+    } else if (requestUrl.includes("/bond/rating/data")) {
+      data = [
+        { security_id: "273622.SH", sec_short_name: "26HX2A1", rating: "AAA", rating_institution_short_name: "中诚信国际", rating_date: "2026-12-08" },
+        { security_id: "273623.SH", sec_short_name: "26HX2A2", rating: "AAA", rating_institution_short_name: "中诚信国际", rating_date: "2026-12-08" },
+        { security_id: "273624.SH", sec_short_name: "26HX2B", rating: "AA+", rating_institution_short_name: "中诚信国际", rating_date: "2026-12-08" },
+      ];
+    } else if (requestUrl.includes("/company/basic-info/info")) {
+      data = [{ com_full_name: "陕西核信融资租赁有限公司" }];
+    }
+    const encrypted = __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret);
+    return new Response(JSON.stringify({ data: encrypted }), { status: 200 });
+  };
+
+  try {
+    const coreRes = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret },
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26HX2A1&scope=intake&stage=core&endDate=2026-12-09", {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(coreRes.status, 200);
+    const corePayload = await coreRes.json();
+    assert.equal(corePayload.ok, true);
+    assert.equal(corePayload.normalized.isAbs, true);
+    assert.equal(corePayload.normalized.subscribeDate, "2026-12-15");
+    assert.equal(corePayload.normalized.venue, "上交所");
+    assert.equal(corePayload.normalized.offeringType, "私募");
+    assert.equal(corePayload.normalized.absInfo.creditEnhancementParty, "中陕核工业集团有限公司");
+    assert.equal(corePayload.normalized.absInfo.creditEnhancementType, "担保人（连带责任保证）");
+    assert.deepEqual(corePayload.issueGroup.tranches.map((t) => t.shortName), ["26HX2A1", "26HX2A2", "26HX2B", "26HX2次"]);
+    assert.deepEqual(corePayload.issueGroup.tranches.map((t) => t.trancheLevel), ["优先A1级", "优先A2级", "优先B级", "次级"]);
+    assert.deepEqual(corePayload.issueGroup.tranches.map((t) => t.debtRating), ["", "", "", ""], "qbBondTypeCode ABS / qbRatingAugmentCode GUA must never be misread as rating A");
+    assert.ok(basicBatchSizes.includes(3), "missing sibling full names should be hydrated in one batched basic-info request");
+    assert.ok(corePayload.enrichToken);
+
+    const enrichRes = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret },
+      request: new Request(`http://127.0.0.1:8788/api/dm/lookup?shortName=26HX2A1&scope=intake&stage=enrich&enrichToken=${encodeURIComponent(corePayload.enrichToken)}&endDate=2026-12-09`, {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(enrichRes.status, 200);
+    const enrichPayload = await enrichRes.json();
+    assert.equal(enrichPayload.ok, true);
+    assert.equal(enrichPayload.normalized.impliedRating, "");
+    assert.equal(impliedCalled, false, "ABS lookup should skip originator peer implied rating");
+    assert.equal(Object.keys(enrichPayload.normalized.absTrancheRatings || {}).length, 3);
+    assert.equal(enrichPayload.normalized.absTrancheRatings["273624.SH"]?.debtRating, "AA+");
+
+    const combinedRes = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret },
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26HX2A1%2FA2&scope=intake&stage=core&endDate=2026-12-09", {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(combinedRes.status, 200);
+    const combinedPayload = await combinedRes.json();
+    assert.equal(combinedPayload.ok, true);
+    assert.deepEqual(combinedPayload.issueGroup.tranches.map((t) => t.shortName), ["26HX2A1", "26HX2A2", "26HX2B", "26HX2次"]);
+    assert.equal(combinedPayload.issueGroup.tranches[0].isQueriedInput, true);
+    assert.equal(combinedPayload.issueGroup.tranches[1].isQueriedInput, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("single-tranche ABS still exposes a 1-tranche issueGroup", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  globalThis.fetch = async (url, init) => {
+    const requestUrl = String(url);
+    let data = [];
+    if (requestUrl.includes("/bond/basic-info/info")) {
+      data = [{
+        security_id: "279901.SH",
+        sec_short_name: "26单档1A1",
+        sec_full_name: "测试单档1期资产支持专项计划优先A1级资产支持证券",
+        issuer_name: "测试单档租赁有限公司",
+        bond_typ: "ABS",
+        subscribe_date: "2026-12-15",
+      }];
+    } else if (requestUrl.includes("/bond/primary/data") || requestUrl.includes("/bond/basic-info/outstanding-bonds")) {
+      data = { list: [] };
+    }
+    const encrypted = __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret);
+    return new Response(JSON.stringify({ data: encrypted }), { status: 200 });
+  };
+  try {
+    const res = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret },
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26%E5%8D%95%E6%A1%A31A1&scope=intake&stage=core&endDate=2026-12-09", {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(res.status, 200);
+    const payload = await res.json();
+    assert.equal(payload.ok, true);
+    assert.equal(payload.issueGroup?.tranches?.length, 1);
+    assert.equal(payload.issueGroup.tranches[0].shortName, "26单档1A1");
+    assert.equal(payload.issueGroup.tranches[0].trancheLevel, "优先A1级");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("DM lookupPrimaryData runs ABS categories concurrently and stage=enrich runs bond ratings concurrently with companyInfo", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  let primaryInFlight = 0;
+  let maxPrimaryConcurrency = 0;
+  let companyInFlight = false;
+  let bondRatingOverlappedCompany = false;
+  let releaseCompany;
+  const companyGate = new Promise((resolve) => { releaseCompany = resolve; });
+  let companyRatingPayload = null;
+
+  globalThis.fetch = async (url, init) => {
+    const requestUrl = String(url);
+    const request = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = [];
+    if (requestUrl.includes("/bond/basic-info/info")) {
+      data = [{
+        security_id: "102699001.IB",
+        sec_short_name: "26并发ABS1A1",
+        sec_full_name: "测试并发1期资产支持专项计划优先A1级资产支持证券",
+        issuer_name: "并发测试融资租赁有限公司",
+        bond_typ: "ABS",
+      }];
+    } else if (requestUrl.includes("/bond/primary/data")) {
+      primaryInFlight += 1;
+      maxPrimaryConcurrency = Math.max(maxPrimaryConcurrency, primaryInFlight);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      primaryInFlight -= 1;
+      data = { list: [] };
+    } else if (requestUrl.includes("/bond/basic-info/outstanding-bonds")) {
+      data = { list: [] };
+    } else if (requestUrl.includes("/company/basic-info/info")) {
+      companyInFlight = true;
+      await companyGate;
+      companyInFlight = false;
+      data = [{ com_full_name: "并发测试融资租赁有限公司", society_code: "91440100123456789X" }];
+    } else if (requestUrl.includes("/bond/rating/data")) {
+      if (companyInFlight) bondRatingOverlappedCompany = true;
+      releaseCompany();
+      data = [{ security_id: "102699001.IB", sec_short_name: "26并发ABS1A1", rating: "AAA", rating_institution_short_name: "中诚信国际", rating_date: "2026-12-08" }];
+    } else if (requestUrl.includes("/company/rating/data")) {
+      companyRatingPayload = request;
+      data = [{ society_code: "91440100123456789X", com_chi_name: "并发测试融资租赁有限公司", rating: "AA+", rating_institution_short_name: "中诚信国际", rating_date: "2026-06-01" }];
+    }
+    const encrypted = __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret);
+    return new Response(JSON.stringify({ data: encrypted }), { status: 200 });
+  };
+
+  try {
+    const coreRes = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret },
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26%E5%B9%B6%E5%8F%91ABS1A1&scope=intake&stage=core&endDate=2026-12-09", {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(coreRes.status, 200);
+    const corePayload = await coreRes.json();
+    assert.ok(maxPrimaryConcurrency >= 2, `expected concurrent ABS primary categories, got max ${maxPrimaryConcurrency}`);
+    assert.ok(corePayload.enrichToken);
+
+    const enrichRes = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret },
+      request: new Request(`http://127.0.0.1:8788/api/dm/lookup?shortName=26%E5%B9%B6%E5%8F%91ABS1A1&scope=intake&stage=enrich&enrichToken=${encodeURIComponent(corePayload.enrichToken)}&endDate=2026-12-09`, {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(enrichRes.status, 200);
+    const enrichPayload = await enrichRes.json();
+    assert.equal(bondRatingOverlappedCompany, true, "bondRating should run concurrently while companyInfo is in flight");
+    assert.deepEqual(companyRatingPayload?.societyCodeList, ["91440100123456789X"]);
+    assert.equal(enrichPayload.normalized.subjectRating, "AA+");
+    assert.equal(enrichPayload.normalized.bondRating, "AAA");
+  } finally {
+    releaseCompany?.();
+    globalThis.fetch = originalFetch;
+  }
+});

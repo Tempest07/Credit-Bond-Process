@@ -276,3 +276,88 @@ test('QB basic filters invalid targets per-item, chunks >20 discovered codes, an
   assert.equal(outRows.length, 101);
   assert.equal(paged.calls.filter(c => c.api === 'activeBondInfoByIssuer').length, 2);
 });
+
+test('QB basic falls back to bondDimInfo(sec_shrt_nm) for ABS when creditBondIssueInfo is empty and maps documented fields without guessing sizes', async () => {
+  const absDim = {
+    ss_sec_code: '273622.SH',
+    sec_shrt_nm: '26HX2A1',
+    sec_full_nm: '西部-中泰-核信租赁2期资产支持专项计划优先A1级资产支持证券',
+    issr_nm: '陕西核信融资租赁有限公司',
+    bond_typ: 'ABS',
+    bond_subtyp: 'SPE_ABS',
+    book_bld_dt: '2026-12-15',
+    pln_pay_dt: '2027-07-15',
+    maturity_dt: '2027-07-15',
+    grntr: '中陕核工业集团有限公司',
+    abs_crdt_enty_inst_full_nm: '陕西核信融资租赁有限公司',
+    rating_augment: 'GRNT',
+    ofr_typ: 'PRI',
+    listed_market: 'SSE',
+    iss_sz: 25000,
+    pln_iss_sz: 25000,
+  };
+  const c = client({
+    creditBondIssueInfo: [],
+    bondDimInfo: params => params.sec_shrt_nm === '26HX2A1' ? [absDim] : [],
+  });
+  const rows = await basicFallback(BASIC, { secShortNameList: ['26HX2A1'] }, c);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].securityId, '273622.SH');
+  assert.equal(rows[0].secShortName, '26HX2A1');
+  assert.equal(rows[0].subscribeDate, '2026-12-15');
+  assert.equal(rows[0].expectedMaturityDate, '2027-07-15');
+  assert.equal(rows[0].guarantor, '中陕核工业集团有限公司');
+  assert.equal(rows[0].absCreditEntity, '陕西核信融资租赁有限公司');
+  assert.equal(rows[0].qbRatingAugmentCode, 'GRNT');
+  assert.equal(rows[0].qbOfferingTypeCode, 'PRI');
+  assert.equal(rows[0].qbListedMarketCode, 'SSE');
+  assert.equal(rows[0].newSize, undefined);
+  assert.equal(c.calls.filter(call => call.api === 'bondDimInfo').length, 1);
+  assert.equal(c.calls.filter(call => call.api === 'creditBondIssueInfo').length, 0, 'ABS fast-path skips creditBondIssueInfo');
+});
+
+test('QB basic skips creditBondIssueInfo for ABS sibling code hydration, reuses verified issuer_code for outstanding, and avoids A/B dim fallback when main MTN matches', async () => {
+  const absDimA1 = {
+    ss_sec_code: '273622.SH',
+    sec_shrt_nm: '26HX2A1',
+    sec_full_nm: '西部-中泰-核信租赁2期资产支持专项计划优先A1级资产支持证券',
+    issuer_nm: '陕西核信融资租赁有限公司',
+    issuer_code: 'A302542',
+    bond_typ: 'ABS',
+  };
+  const absDimA2 = {
+    ss_sec_code: '273623.SH',
+    sec_shrt_nm: '26HX2A2',
+    sec_full_nm: '西部-中泰-核信租赁2期资产支持专项计划优先A2级资产支持证券',
+    issuer_nm: '陕西核信融资租赁有限公司',
+    issuer_code: 'A302542',
+    bond_typ: 'ABS',
+  };
+  const scope = { codes: new Set(), names: new Set(), basicByCode: new Map(), issuerNameBySocietyCode: new Map() };
+  const c = Object.assign(client({
+    bondDimInfo: params => params.sec_shrt_nm === '26HX2A1' ? [absDimA1] : params.ss_sec_code === '273623.SH' ? [absDimA2] : [],
+    activeBondInfoByIssuer: params => params.ins_code === 'A302542' ? [absDimA1, absDimA2] : [],
+    issuerInfo: () => { throw new Error('issuerInfo should not be called when issuer_code is already verified in scope'); },
+    creditBondIssueInfo: () => { throw new Error('creditBondIssueInfo should not be called for confirmed ABS'); },
+  }), { scope });
+
+  const first = await basicFallback(BASIC, { secShortNameList: ['26HX2A1'] }, c);
+  assert.equal(first.length, 1);
+  const out = await basicFallback(OUTSTANDING, { issuerFullName: '陕西核信融资租赁有限公司' }, c);
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[0]._qb.apiNames, ['bondDimInfo', 'activeBondInfoByIssuer']);
+  const hydrated = await basicFallback(BASIC, { securityIdList: ['273623.SH'] }, c);
+  assert.equal(hydrated.length, 1);
+  assert.equal(hydrated[0].secShortName, '26HX2A2');
+  assert.equal(c.calls.filter(call => call.api === 'issuerInfo').length, 0);
+  assert.equal(c.calls.filter(call => call.api === 'creditBondIssueInfo').length, 0);
+
+  // Ordinary bond with speculative A/B names skips bondDimInfo(sec_shrt_nm) fallback for empty A/B once main name matches.
+  const ord = client({
+    creditBondIssueInfo: params => params.sec_shrt_nm === name ? [issue] : [],
+    bondDimInfo: params => params.ss_sec_code === code ? [dimension] : [],
+  });
+  const ordRows = await basicFallback(BASIC, { secShortNameList: [name, `${name}A`, `${name}B`] }, ord);
+  assert.equal(ordRows.length, 1);
+  assert.equal(ord.calls.filter(call => call.api === 'bondDimInfo' && call.params.sec_shrt_nm).length, 0);
+});

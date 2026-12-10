@@ -22,7 +22,11 @@ import {
   floorInvestmentAmount,
   generateOpinion,
   inferAbsClassNameFromShortName,
+  inferAbsExpectedMaturityDate,
+  inferAbsExpectedTermFromDates,
+  isSubordinateAbsTranche,
   linkAbsCreditApprovalToProject,
+  matchProjectIssuer,
   formatProjectValuationSummary,
   mergeImportedIssuers,
   normalizeGuaranteeInfo,
@@ -1043,4 +1047,34 @@ test("parses per-leg unit option tenors (5Y+2Y, 5Y+2/7Y, 3Y+NY) without misparsi
   assert.equal(generated.suggestion.trancheSuggestions.length, 2);
   assert.deepEqual(generated.suggestion.trancheSuggestions.map((item) => item.durationText), ["5+2Y", "7Y"]);
   assert.equal(generated.warnings.some((warning) => warning.includes("无法解析")), false);
+});
+
+test("ABS helpers classify numbered/subordinate tranches, expand A1/A2 short names, match enhancer issuer, and infer term from dates", () => {
+  assert.equal(inferAbsClassNameFromShortName("26HX2A1"), "优先A1级");
+  assert.equal(inferAbsClassNameFromShortName("26HX2次"), "次级");
+  assert.equal(inferAbsClassNameFromShortName("26HX2B", { hasNumberedA: true }), "优先B级");
+  assert.equal(inferAbsClassNameFromShortName("26创格2B", { hasNumberedA: false }), "优先A2级");
+
+  assert.deepEqual(expandCombinedShortNames("26HX2A1/A2"), ["26HX2A1", "26HX2A2"]);
+  assert.deepEqual(expandCombinedShortNames("26HX2A1/A2/B"), ["26HX2A1", "26HX2A2", "26HX2B"]);
+  assert.deepEqual(expandCombinedShortNames("26HX2A1/2"), ["26HX2A1", "26HX2A2"]);
+
+  assert.equal(isSubordinateAbsTranche({ className: "次级", shortName: "26HX2次" }), true);
+  assert.equal(isSubordinateAbsTranche({ className: "夹层", shortName: "26HX2夹层" }), true);
+  assert.equal(isSubordinateAbsTranche({ className: "优先A1级", shortName: "26HX2A1" }), false);
+
+  assert.equal(inferAbsExpectedTermFromDates("2026-12-15", "2027-12-15"), "1Y");
+  assert.equal(inferAbsExpectedTermFromDates("2026-12-15", "2027-06-15"), "182D");
+  assert.equal(inferAbsExpectedMaturityDate("1年", "2026-12-15"), "2027-12-15");
+
+  const originator = normalizeIssuer({ id: "orig-1", legalName: "陕西核信融资租赁有限公司" });
+  const enhancer = normalizeIssuer({ id: "enh-1", legalName: "中陕核工业集团有限公司" });
+  const absProject = {
+    instrumentType: "ABS",
+    shortName: "26HX2A1",
+    issuerName: "陕西核信融资租赁有限公司",
+    absInfo: { creditEnhancementParty: "中陕核工业集团有限公司" },
+  };
+  assert.equal(matchProjectIssuer(absProject, [originator, enhancer])?.id, "enh-1");
+  assert.equal(matchProjectIssuer(absProject, [originator])?.id, "orig-1");
 });

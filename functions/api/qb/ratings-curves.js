@@ -72,8 +72,8 @@ async function companyRatings(input, client, end) {
 }
 
 async function bondRatings(input, client, end) {
-  const codes = list(input.securityIdList).map(securityCode).filter(Boolean).slice(0, 5);
-  const names = list(input.secShortNameList).slice(0, 5);
+  const codes = list(input.securityIdList).map(securityCode).filter(Boolean).slice(0, 12);
+  const names = list(input.secShortNameList).slice(0, 12);
   if (!codes.length && !names.length) return [];
   const params = codes.length ? { bond_code_par: codes.join(",") } : { bond_short_name_cn: names.join(",") };
   const raw = await pages(client, "bondRatingLatest", params, { allowTruncated: true });

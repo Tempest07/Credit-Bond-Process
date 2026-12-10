@@ -8,6 +8,7 @@ import { resolveDataSourceMode } from '../_data-source.js';
 import { qbRateLimitResponse } from '../qb/errors.js';
 import { normalizeMarketImpliedRating } from "../../../bond-ratings.js";
 import { findIssuerByIdentity } from "../../../core.js";
+import { canonicalDmParamsString, defaultDmEdgeCache, readDmEdgeCache, writeDmEdgeCache } from "./_edge-cache.js";
 
 const DM_BASE_URL = "https://gapi-ext.innodealing.com";
 const BASIC_INFO_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/info";
@@ -116,14 +117,14 @@ export async function onRequestGet(context) {
           preIssueOverride: tokenData.preIssue || null,
           coreCompat: tokenData.coreCompat || null,
         });
-        const windImpliedRating = windEnabled && !dmEnrichedNormalized.impliedRating
+        const windImpliedRating = windEnabled && !dmEnrichedNormalized.isAbs && !dmEnrichedNormalized.impliedRating
           ? await lookupWindImpliedRating(context.env, {
               securityId: dmEnrichedNormalized.securityId || securityId,
               shortName: dmEnrichedNormalized.shortName || shortName,
               signal: context.request.signal,
             })
-          : skippedWindImpliedRating({ dmMatched: true, windEnabled, target: securityId || shortName || fullName });
-        const windEnrichedNormalized = applyWindImpliedRating(dmEnrichedNormalized, windImpliedRating, windEnabled);
+          : skippedWindImpliedRating({ dmMatched: true, windEnabled: windEnabled && !dmEnrichedNormalized.isAbs, target: securityId || shortName || fullName });
+        const windEnrichedNormalized = applyWindImpliedRating(dmEnrichedNormalized, windImpliedRating, windEnabled && !dmEnrichedNormalized.isAbs);
         const d1State = await d1StatePromise;
         const issuerRatingFallback = lookupIssuerRatingFallback(d1State, windEnrichedNormalized);
         const enrichedNormalized = applyIssuerRatingFallback(windEnrichedNormalized, issuerRatingFallback);
@@ -213,7 +214,19 @@ export async function onRequestGet(context) {
     const dmMatched = hasMatchedDmLookupResult(basic, primary);
     const issuerName = pickFirstString(firstRow(primary), ["issuer_full_name", "issuerFullName"])
       || pickFirstString(firstRow(basic), ["issuer_name", "issuerName"]);
-    const preliminaryNormalized = normalizeDmLookup({ shortName, securityId, fullName, basic, primary, company: null });
+    let preliminaryNormalized = normalizeDmLookup({ shortName, securityId, fullName, basic, primary, company: null });
+    const absSiblingRows = dmMatched && preliminaryNormalized.isAbs && issuerName
+      ? await lookupAbsPlanSiblingRows(dm, {
+          normalized: preliminaryNormalized,
+          query: { shortName, securityId, fullName },
+          basic,
+          primary,
+          issuerName,
+        })
+      : [];
+    if (absSiblingRows.length) {
+      preliminaryNormalized = enrichNormalizedAbsFromSiblingRows(preliminaryNormalized, absSiblingRows);
+    }
 
     if (stage === "core") {
       const coreCompat = dmMatched
@@ -247,6 +260,7 @@ export async function onRequestGet(context) {
           { shortName, securityId, fullName },
           dmMatched ? primary : null,
           dmMatched ? basic : null,
+          absSiblingRows,
         ),
         enrichedNormalized,
       );
@@ -266,7 +280,7 @@ export async function onRequestGet(context) {
         return json(withDataSources(dmNoResultPayload({ shortName, securityId, fullName, basic, primary, nearMatches }), dm));
       }
       const noDmBondResult = !dmMatched && !issueGroup && Boolean(issuerIdentityFallback || issuerRatingFallback);
-      const sourcedIssueGroup = attachIssueGroupProvenance(issueGroup, [...basic.rows, ...primary.rows]);
+      const sourcedIssueGroup = attachIssueGroupProvenance(issueGroup, [...basic.rows, ...primary.rows, ...absSiblingRows]);
       const normalizedWithIssueGroup = sourcedIssueGroup ? { ...enrichedNormalized, issueGroup: sourcedIssueGroup } : enrichedNormalized;
       const enrichmentPending = Boolean(dmMatched);
       const hasReallocated = Boolean(sourcedIssueGroup?.tranches?.some((tranche) => tranche.status === "reallocated"));
@@ -278,7 +292,7 @@ export async function onRequestGet(context) {
             mode,
             asOfDate,
             query: { shortName, securityId, fullName },
-            core: compactEnrichCore(preliminaryNormalized),
+            core: compactEnrichCore(preliminaryNormalized, sourcedIssueGroup),
             coreCompat: { values: coreCompat.values || {}, matches: coreCompat.matches || {}, authoritativeFields: coreCompat.authoritativeFields || [] },
             preIssue: confirmedPreIssueEvidence({ normalized: preliminaryNormalized, basic, primary, asOfDate }),
           }, context.env)
@@ -323,6 +337,15 @@ export async function onRequestGet(context) {
       }), dm));
     }
 
+    const preGroupForRatings = dmMatched && preliminaryNormalized.isAbs
+      ? buildIssueGroupFromDmRows(preliminaryNormalized, { shortName, securityId, fullName }, primary, basic, absSiblingRows)
+      : null;
+    if (preGroupForRatings?.tranches?.length) {
+      preliminaryNormalized = {
+        ...preliminaryNormalized,
+        absTrancheTargets: absTrancheTargetsFromGroup(preliminaryNormalized, preGroupForRatings),
+      };
+    }
     const {
       company,
       guaranteeDiscovery,
@@ -340,14 +363,14 @@ export async function onRequestGet(context) {
       asOfDate,
       query: { shortName, securityId, fullName },
     });
-    const windImpliedRating = dmMatched && windEnabled && !dmEnrichedNormalized.impliedRating
+    const windImpliedRating = dmMatched && windEnabled && !dmEnrichedNormalized.isAbs && !dmEnrichedNormalized.impliedRating
       ? await lookupWindImpliedRating(context.env, {
           securityId: dmEnrichedNormalized.securityId || securityId,
           shortName: dmEnrichedNormalized.shortName || shortName,
           signal: context.request.signal,
         })
-      : skippedWindImpliedRating({ dmMatched, windEnabled, target: securityId || shortName || fullName });
-    const windEnrichedNormalized = applyWindImpliedRating(dmEnrichedNormalized, windImpliedRating, windEnabled);
+      : skippedWindImpliedRating({ dmMatched, windEnabled: windEnabled && !dmEnrichedNormalized.isAbs, target: securityId || shortName || fullName });
+    const windEnrichedNormalized = applyWindImpliedRating(dmEnrichedNormalized, windImpliedRating, windEnabled && !dmEnrichedNormalized.isAbs);
     if (d1State === undefined) d1State = await d1StatePromise;
     const issuerIdentityFallback = dmMatched
       ? null
@@ -362,6 +385,7 @@ export async function onRequestGet(context) {
         { shortName, securityId, fullName },
         dmMatched ? primary : null,
         dmMatched ? basic : null,
+        absSiblingRows,
       ),
       enrichedNormalized,
     );
@@ -381,7 +405,7 @@ export async function onRequestGet(context) {
       return json(withDataSources(dmNoResultPayload({ shortName, securityId, fullName, basic, primary, nearMatches }), dm));
     }
     const noDmBondResult = !dmMatched && !issueGroup && Boolean(issuerIdentityFallback || issuerRatingFallback);
-    const sourcedIssueGroup = attachIssueGroupProvenance(issueGroup, [...basic.rows, ...primary.rows]);
+    const sourcedIssueGroup = attachIssueGroupProvenance(issueGroup, [...basic.rows, ...primary.rows, ...absSiblingRows]);
     const normalizedWithIssueGroup = sourcedIssueGroup ? { ...enrichedNormalized, issueGroup: sourcedIssueGroup } : enrichedNormalized;
 
     return json(withDataSources(normalizeLookupPayload({
@@ -466,7 +490,24 @@ function skippedWindImpliedRating({ dmMatched, windEnabled, target, pending = fa
   };
 }
 
-function compactEnrichCore(normalized = {}) {
+function absTrancheTargetsFromGroup(normalized = {}, issueGroup = null) {
+  const seen = new Set();
+  const list = [];
+  for (const entry of [...(issueGroup?.tranches || []), { securityId: normalized?.securityId, shortName: normalized?.shortName }]) {
+    const securityId = String(entry?.securityId || "").trim();
+    const shortName = String(entry?.shortName || "").trim();
+    if (!securityId && !shortName) continue;
+    const key = `${normalizeSecurityId(securityId)}|${normalizeLookupName(shortName)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push({ securityId, shortName });
+    if (list.length >= 12) break;
+  }
+  return list;
+}
+
+function compactEnrichCore(normalized = {}, issueGroup = null) {
+  const isAbs = Boolean(normalized.isAbs);
   return {
     securityId: normalized.securityId || "",
     identityAliases: Array.isArray(normalized.identityAliases) ? normalized.identityAliases : [],
@@ -474,7 +515,16 @@ function compactEnrichCore(normalized = {}) {
     fullName: normalized.fullName || "",
     issuerName: normalized.issuerName || "",
     societyCode: normalized.societyCode || "",
-    isAbs: Boolean(normalized.isAbs),
+    isAbs,
+    ...(isAbs ? { absTrancheTargets: absTrancheTargetsFromGroup(normalized, issueGroup) } : {}),
+    ...(isAbs && normalized.absInfo ? {
+      absInfo: {
+        type: normalized.absInfo.type || "ABS",
+        planName: normalized.absInfo.planName || "",
+        creditEnhancementType: normalized.absInfo.creditEnhancementType || "",
+        creditEnhancementParty: normalized.absInfo.creditEnhancementParty || "",
+      },
+    } : {}),
     subjectRating: normalized.subjectRating || "",
     ratingAgency: normalized.ratingAgency || "",
     impliedRating: normalized.impliedRating || "",
@@ -565,40 +615,28 @@ async function runEnrichmentPipeline(dm, {
   preIssueOverride = null,
   coreCompat = null,
 }) {
-  const skipCompany = !issuerName || (mode === "qb" && isIntake && !preliminaryNormalized?.isAbs);
+  const skipCompany = !issuerName || (mode === "qb" && isIntake);
   const needsCompanyBeforeRatings = Boolean(dmMatched && !skipCompany && mode !== "qb" && !preliminaryNormalized?.societyCode);
   const emptyGuarantee = { guaranteeInfo: preliminaryNormalized?.guaranteeInfo, sources: [], errors: [] };
   const emptyRating = { values: {}, matches: {}, sources: [], errors: [] };
 
-  if (needsCompanyBeforeRatings) {
-    const [company, guaranteeDiscovery] = await Promise.all([
-      lookupCompanyInfo(dm, issuerName),
-      lookupDmGuarantorRatings(dm, preliminaryNormalized.guaranteeInfo, { asOfDate }),
-    ]);
-    const normalized = query
-      ? normalizeDmLookup({ ...query, basic, primary, company })
-      : mergeCompanyIntoCoreNormalized(preliminaryNormalized, company);
-    const guaranteeEnrichedNormalized = {
-      ...normalized,
-      guaranteeInfo: guaranteeDiscovery.guaranteeInfo,
-    };
-    const dmRatingDiscovery = await lookupDmRatingDiscovery(
-      dm,
-      { normalized: guaranteeEnrichedNormalized, basic, primary, company },
-      { includeImplied: true, includeDefaultRate: !isIntake, asOfDate, preIssueOverride, coreCompat },
-    );
-    const dmEnrichedNormalized = applyDmRatingDiscovery(guaranteeEnrichedNormalized, dmRatingDiscovery);
-    return { company, guaranteeDiscovery, guaranteeEnrichedNormalized, dmRatingDiscovery, dmEnrichedNormalized };
-  }
-
+  const companyPromise = skipCompany ? Promise.resolve(null) : lookupCompanyInfo(dm, issuerName);
   const [company, guaranteeDiscovery, rawRatingDiscovery] = await Promise.all([
-    skipCompany ? Promise.resolve(null) : lookupCompanyInfo(dm, issuerName),
+    companyPromise,
     dmMatched ? lookupDmGuarantorRatings(dm, preliminaryNormalized.guaranteeInfo, { asOfDate }) : Promise.resolve(emptyGuarantee),
     dmMatched
       ? lookupDmRatingDiscovery(
           dm,
           { normalized: preliminaryNormalized, basic, primary, company: null },
-          { includeImplied: true, includeDefaultRate: !isIntake, asOfDate, preIssueOverride, coreCompat },
+          {
+            includeImplied: true,
+            includeDefaultRate: !isIntake,
+            asOfDate,
+            preIssueOverride,
+            coreCompat,
+            mode,
+            companyPromise: needsCompanyBeforeRatings ? companyPromise : null,
+          },
         )
       : Promise.resolve(emptyRating),
   ]);
@@ -652,14 +690,18 @@ async function discoverFullNameBond(dm, fullName) {
   if (!match) return { securityId: "", suggestions: [], diagnostic: { reason: "issuerOrYearMissing" } };
   const issuerName = match[1], year = match[2];
   const candidates = [], errors = [];
-  // Issuer-scoped outstanding universe is independent of the recent issuance window.
-  try { candidates.push(...rowsFromDm(await dm.post(OUTSTANDING_BONDS_PATH, { issuerFullName: issuerName }))); }
-  catch (error) { errors.push(error.message); }
-  // Include planned issues and bonds outside the outstanding universe using the explicit issue year.
-  try {
-    const primary = await lookupPrimaryData(dm, { fullName, issuerName, startDate: `${year}-01-01`, endDate: `${year}-12-31` });
-    candidates.push(...rowsFromDm(primary.raw));
-  } catch (error) { errors.push(error.message); }
+  // Run issuer-scoped outstanding universe and year-scoped primary issuance concurrently.
+  const [outstandingResult, primaryResult] = await Promise.all([
+    dm.post(OUTSTANDING_BONDS_PATH, { issuerFullName: issuerName })
+      .then((raw) => ({ rows: rowsFromDm(raw), error: null }))
+      .catch((error) => ({ rows: [], error: error.message })),
+    lookupPrimaryData(dm, { fullName, issuerName, startDate: `${year}-01-01`, endDate: `${year}-12-31` })
+      .then((primary) => ({ rows: rowsFromDm(primary.raw), error: null }))
+      .catch((error) => ({ rows: [], error: error.message })),
+  ]);
+  candidates.push(...outstandingResult.rows, ...primaryResult.rows);
+  if (outstandingResult.error) errors.push(outstandingResult.error);
+  if (primaryResult.error) errors.push(primaryResult.error);
   const matches = new Map();
   for (const row of candidates) {
     const code = pickFirstString(row, ["security_id", "securityId"]);
@@ -722,7 +764,8 @@ async function lookupPrimaryData(dm, { shortName, securityId, fullName, issuerNa
   };
   if (issuerName) basePayload.issuerFullName = issuerName;
 
-  const shouldTryAbsCategories = isAbsLookupText([shortName, fullName, absHintText].filter(Boolean).join(" "));
+  const shouldTryAbsCategories = isAbsLookupText([shortName, fullName, absHintText].filter(Boolean).join(" "))
+    || looksLikeAbsShortName(shortName);
   const payloads = [
     { ...basePayload, bond_category: "1" },
     ...(shouldTryAbsCategories ? [
@@ -736,28 +779,34 @@ async function lookupPrimaryData(dm, { shortName, securityId, fullName, issuerNa
   const sources = [];
   let firstRaw = null;
 
-  for (let index = 0; index < payloads.length; index += 1) {
-    const payload = payloads[index];
+  const settled = await Promise.all(payloads.map(async (payload, index) => {
     try {
       const raw = await dm.post(PRIMARY_PATH, payload);
-      if (!firstRaw) firstRaw = raw;
-      const rows = rowsFromDm(raw);
-      sources.push({
-        bondCategory: payload.bond_category || "",
-        rowCount: rows.length,
-      });
-      for (const row of rows) {
-        const key = primaryRowDedupKey(row);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        allRows.push(row);
-      }
+      return { index, payload, raw, rows: rowsFromDm(raw), error: null };
     } catch (error) {
-      if (index === 0) throw error;
+      return { index, payload, raw: null, rows: [], error };
+    }
+  }));
+  if (settled[0]?.error) throw settled[0].error;
+
+  for (const item of settled) {
+    if (item.error) {
       sources.push({
-        bondCategory: payload.bond_category || "",
-        error: error.message || "primary-data optional ABS lookup failed",
+        bondCategory: item.payload.bond_category || "",
+        error: item.error.message || "primary-data optional ABS lookup failed",
       });
+      continue;
+    }
+    if (!firstRaw) firstRaw = item.raw;
+    sources.push({
+      bondCategory: item.payload.bond_category || "",
+      rowCount: item.rows.length,
+    });
+    for (const row of item.rows) {
+      const key = primaryRowDedupKey(row);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      allRows.push(row);
     }
   }
 
@@ -1155,13 +1204,18 @@ function normalizeDmLookup({ shortName, securityId, fullName, basic, primary, co
       "listing_place", "listingPlace",
       "trade_place", "tradePlace",
     ])
+      || venueFromQbMarketCode(pickFirstString(basicRow, ["qb_listed_market_code", "qbListedMarketCode"]))
       || inferVenue(primarySecurityId || basicSecurityId || securityId, resolvedShortName, bondTypeDesc),
-    offeringType: pickFirstString(primaryRow, ["public_offering_status", "publicOfferingStatus"]),
+    offeringType: pickFirstString(primaryRow, ["public_offering_status", "publicOfferingStatus"])
+      || offeringTypeFromQbCode(pickFirstString(basicRow, ["qb_offering_type_code", "qbOfferingTypeCode"])),
     leadUnderwriter,
     sponsorStatus: inferSponsorStatus(leadUnderwriter),
-    subscribeDate: pickFirstDateString(primaryRow, ["subscribe_date", "subscribeDate"]),
+    subscribeDate: pickFirstDateString(primaryRow, ["subscribe_date", "subscribeDate"])
+      || pickFirstDateString(basicRow, ["subscribe_date", "subscribeDate"]),
     subscribeTime: pickFirstString(primaryRow, ["subscribe_time", "subscribeTime"]),
-    paymentDate: pickFirstDateString(primaryRow, ["pay_date", "payDate"]),
+    paymentDate: pickFirstDateString(primaryRow, ["pay_date", "payDate"])
+      || pickFirstDateString(basicRow, ["pay_date", "payDate"]),
+    expectedMaturityDate: pickAbsExpectedMaturityDate(primaryRow) || pickAbsExpectedMaturityDate(basicRow),
     issueStartDate: pickFirstDateString(primaryRow, ["issue_start_date", "issueStartDate"]) || pickFirstDateString(basicRow, ["iss_start_date", "issStartDate"]),
     issueEndDate: pickFirstDateString(primaryRow, ["issue_end_date", "issueEndDate"]) || pickFirstDateString(basicRow, ["iss_end_date", "issEndDate"]),
     subjectRating: pickRatingLike([basicRow, primaryRow, companyRow], "subject"),
@@ -1198,8 +1252,11 @@ function attachLookupFieldProvenance(normalized, { basicRow, primaryRow, company
     ? [[basicRow, aliases('bondMatu', 'specialItem', 'nextOptionDate')]] : [[primaryRow, aliases('bondIssueTenor')]]);
   for (const [field, keys] of Object.entries({ specialItem: ['specialItem'], nextOptionDate: ['nextOptionDate'] })) mark(field, [[basicRow, aliases(...keys)]]);
   mark('issueScaleYi', [[primaryRow, aliases('planIssueAmount', 'actuIssueAmount')], [basicRow, aliases('actuIssAmut')]]);
-  for (const [field, keys] of Object.entries({ inquiryRange: ['subscribeRate'], offeringType: ['publicOfferingStatus'], leadUnderwriter: ['undeName'], sponsorStatus: ['undeName'], subscribeDate: ['subscribeDate'], subscribeTime: ['subscribeTime'], paymentDate: ['payDate'] })) mark(field, [[primaryRow, aliases(...keys)]]);
-  mark('venue', [[primaryRow, aliases('tenderMarketDesc', 'marketDesc', 'exchange', 'listPlace', 'listingPlace', 'tradePlace')], ...primaryBasic(['securityId', 'bondTypeDesc'])]);
+  mark('offeringType', [[primaryRow, aliases('publicOfferingStatus')], [basicRow, aliases('qbOfferingTypeCode')]]);
+  mark('subscribeDate', [[primaryRow, aliases('subscribeDate')], [basicRow, aliases('subscribeDate')]]);
+  mark('paymentDate', [[primaryRow, aliases('payDate')], [basicRow, aliases('payDate')]]);
+  for (const [field, keys] of Object.entries({ inquiryRange: ['subscribeRate'], leadUnderwriter: ['undeName'], sponsorStatus: ['undeName'], subscribeTime: ['subscribeTime'] })) mark(field, [[primaryRow, aliases(...keys)]]);
+  mark('venue', [[primaryRow, aliases('tenderMarketDesc', 'marketDesc', 'exchange', 'listPlace', 'listingPlace', 'tradePlace')], [basicRow, aliases('qbListedMarketCode')], ...primaryBasic(['securityId', 'bondTypeDesc'])]);
   mark('issueStartDate', [[primaryRow, aliases('issueStartDate')], [basicRow, aliases('issStartDate')]]);
   mark('issueEndDate', [[primaryRow, aliases('issueEndDate')], [basicRow, aliases('issEndDate')]]);
   for (const [field, kind] of [['subjectRating', 'subject'], ['ratingAgency', 'agency'], ['impliedRating', 'implied']]) {
@@ -1228,6 +1285,22 @@ function attachIssueGroupProvenance(group, rows = []) {
   const providers = tranches.map(tranche => tranche.provider || (tranche.source === 'dm' ? 'DM' : ''));
   const provider = providers.includes('DM+QB') || providers.includes('DM') && providers.includes('QB') ? 'DM+QB' : 'QB';
   return { ...group, tranches, ...(group.source === 'dm' ? { provider, providerInfo: tranches.find(tranche => tranche.providerInfo)?.providerInfo } : {}) };
+}
+
+function venueFromQbMarketCode(code = "") {
+  const value = String(code || "").trim().toUpperCase();
+  if (value === "SSE" || value === "SH") return "上交所";
+  if (value === "SZSE" || value === "SZ") return "深交所";
+  if (value === "CIB" || value === "IB") return "银行间";
+  if (value === "BSE" || value === "BJ") return "北交所";
+  return "";
+}
+
+function offeringTypeFromQbCode(code = "") {
+  const value = String(code || "").trim().toUpperCase();
+  if (value === "PRI") return "私募";
+  if (value === "PUB") return "公募";
+  return "";
 }
 
 function normalizeAbsLookupFields({ primaryRow = {}, basicRow = {}, companyRow = {}, primaryRows = [], query = {} }) {
@@ -1261,15 +1334,22 @@ function normalizeAbsLookupFields({ primaryRow = {}, basicRow = {}, companyRow =
   const underlyingAsset = pickTextByKeyHints(rows, [/underlying.*asset/i, /base.*asset/i, /basic.*asset/i, /asset.*pool/i, /asset.*type/i, /基础资产/, /底层资产/, /资产池/]);
   const differencePaymentCommitter = pickTextByKeyHints(rows, [/difference.*payment/i, /deficien/i, /差额支付/, /差补/, /差额补足/]);
   const liquiditySupportCommitter = pickTextByKeyHints(rows, [/liquidity.*support/i, /liquidity.*provider/i, /流动性支持/, /流动性承诺/]);
+  const explicitEnhancer = pickTextByKeyHints(rows, [/credit.*enhance/i, /enhancement.*party/i, /增信.*(主体|机构|方|人)/]);
+  const guarantorParty = pickFirstStringFromRows(rows, ["gura_name", "guraName", "guarantor"]);
+  const absCreditEntity = pickFirstStringFromRows(rows, ["abs_credit_entity", "absCreditEntity", "abs_crdt_enty_inst_full_nm"]);
   const creditEnhancementParty = differencePaymentCommitter || liquiditySupportCommitter
-    || pickTextByKeyHints(rows, [/credit.*enhance/i, /enhancement.*party/i, /增信.*(主体|机构|方|人)/]);
+    || explicitEnhancer || guarantorParty || absCreditEntity;
   const creditEnhancementType = differencePaymentCommitter
     ? "差额支付承诺人"
     : liquiditySupportCommitter
       ? "流动性支持承诺人"
-      : creditEnhancementParty
+      : explicitEnhancer
         ? "增信主体"
-        : "";
+        : guarantorParty
+          ? "担保人（连带责任保证）"
+          : absCreditEntity
+            ? "增信主体"
+            : "";
 
   return {
     type: /ABN|资产支持票据/i.test(allText) ? "ABN" : "ABS",
@@ -1280,8 +1360,11 @@ function normalizeAbsLookupFields({ primaryRow = {}, basicRow = {}, companyRow =
     creditEnhancementParty,
     differencePaymentCommitter,
     liquiditySupportCommitter,
-    bookDate: pickFirstDateStringFromRows(rows, ["subscribe_date", "subscribeDate", "book_date", "bookDate", "issue_start_date", "issueStartDate"]),
-    selectedClass: extractAbsTrancheLevel(primaryRow) || "",
+    bookDate: pickFirstDateStringFromRows(rows, [
+      "subscribe_date", "subscribeDate", "book_date", "bookDate",
+      "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate",
+    ]),
+    selectedClass: extractAbsTrancheLevel(primaryRow) || extractAbsTrancheLevel(basicRow) || "",
     source: "dm",
   };
 }
@@ -1293,10 +1376,129 @@ function rowAbsSearchText(row = {}) {
     pickFirstString(row, ["bond_full_name", "bondFullName"]),
     pickFirstString(row, ["bond_type_desc", "bondTypeDesc"]),
     pickFirstString(row, ["security_type_desc", "securityTypeDesc"]),
+    pickFirstString(row, ["qb_bond_type_code", "qbBondTypeCode", "bond_typ"]),
+    pickFirstString(row, ["qb_bond_subtype_code", "qbBondSubtypeCode", "bond_subtyp"]),
     pickFirstString(row, ["product_full_name", "productFullName"]),
     pickFirstString(row, ["special_plan_name", "specialPlanName"]),
     pickFirstString(row, ["asset_support_plan_name", "assetSupportPlanName"]),
   ].filter(Boolean).join(" ");
+}
+
+function looksLikeAbsShortName(value = "") {
+  const first = splitCombinedShortNames(value)[0] || String(value || "").trim();
+  const clean = normalizeLookupName(first);
+  if (!clean || /(?:MTN|SCP|PPN|PRN|CP|GN)\d/i.test(clean)) return false;
+  return /^(?:\d{2}|G|GC|GK|GN)[\p{Script=Han}A-Z]{1,12}\d+(?:[ABC]\d+|优[ABC]?\d*|次级?|劣后?|SUB)$/iu.test(clean)
+    || /^\d{2}[\p{Script=Han}]{1,6}\d+[ABC]$/iu.test(clean);
+}
+
+function absShortNameSeriesPrefix(value = "") {
+  const first = splitCombinedShortNames(value)[0] || String(value || "").trim();
+  const clean = normalizeLookupName(first);
+  if (!clean || /(?:MTN|SCP|PPN|PRN|CP|GN)\d/i.test(clean)) return "";
+  const match = clean.match(/^(.+?\d)(?:[ABC]\d*|[优次劣][A-Z\d级后]*|SUB)$/iu);
+  return match?.[1] || "";
+}
+
+async function lookupAbsPlanSiblingRows(dm, { normalized, query, basic, primary, issuerName }) {
+  const primaryRows = rowsFromDm(primary?.raw);
+  const primaryGroup = buildAbsIssueGroupFromDmRows(normalized, query, primaryRows);
+  if (primaryGroup && primaryGroup.tranches.length >= 2) return [];
+  const existingRows = uniqueRowsByKey([...primaryRows, ...rowsFromDm(basic?.raw)]);
+  let outRows = [];
+  try {
+    const raw = await dm.post(OUTSTANDING_BONDS_PATH, { issuerFullName: issuerName });
+    outRows = rowsFromDm(raw);
+  } catch {
+    return [];
+  }
+  if (!outRows.length) return [];
+
+  const planTargets = uniqueStrings([
+    normalized?.absInfo?.planName,
+    normalized?.fullName,
+    query?.fullName,
+  ]).map(normalizeAbsPlanComparable).filter(Boolean);
+  const seriesPrefixes = uniqueStrings([
+    normalized?.shortName,
+    query?.shortName,
+  ].flatMap(splitCombinedShortNames).map(absShortNameSeriesPrefix)).filter(Boolean);
+  const anchorDate = normalized?.subscribeDate || normalized?.absInfo?.bookDate || normalized?.issueStartDate || "";
+  const existingCodes = new Set(existingRows.flatMap(rowSecurityIds).map(normalizeSecurityId).filter(Boolean));
+
+  const matchedSiblings = outRows.filter((row) => {
+    if (!isAbsLookupText(rowAbsSearchText(row))) return false;
+    const rowPlans = rowFullNames(row)
+      .concat([
+        pickFirstString(row, ["special_plan_name", "specialPlanName"]),
+        pickFirstString(row, ["asset_support_plan_name", "assetSupportPlanName"]),
+        pickFirstString(row, ["plan_name", "planName"]),
+        pickFirstString(row, ["product_full_name", "productFullName"]),
+      ])
+      .map(normalizeAbsPlanComparable)
+      .filter(Boolean);
+    const planMatched = Boolean(planTargets.length && rowPlans.some((rowPlan) => planTargets.some((target) => absPlanMatches(rowPlan, target))));
+    const rowPrefixes = rowShortNames(row).map(absShortNameSeriesPrefix).filter(Boolean);
+    const prefixMatched = Boolean(seriesPrefixes.length && rowPrefixes.some((prefix) => seriesPrefixes.includes(prefix)));
+    if (!planMatched && !prefixMatched) return false;
+    const rowDate = pickFirstDateString(row, ["subscribe_date", "subscribeDate", "book_date", "bookDate", "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate"]);
+    if (anchorDate && rowDate && !compatibleIssuanceDates(anchorDate, rowDate, { sameSeries: true })) {
+      const diffDays = Math.abs(Date.parse(`${anchorDate}T00:00:00Z`) - Date.parse(`${rowDate}T00:00:00Z`)) / 86400000;
+      if (!Number.isFinite(diffDays) || diffDays > 7) return false;
+    }
+    return true;
+  });
+  if (!matchedSiblings.length) return [];
+
+  const missingDetailCodes = uniqueStrings(matchedSiblings
+    .filter((row) => !rowFullNames(row).length)
+    .map((row) => pickFirstString(row, ["security_id", "securityId"]))
+    .filter((id) => id && !existingCodes.has(normalizeSecurityId(id)))).slice(0, 12);
+
+  let hydratedRows = [];
+  if (missingDetailCodes.length) {
+    try {
+      const detailRaw = await dm.post(BASIC_INFO_PATH, { securityIdList: missingDetailCodes });
+      hydratedRows = rowsFromDm(detailRaw);
+    } catch {
+      hydratedRows = [];
+    }
+  }
+  const hydratedByCode = new Map();
+  for (const row of hydratedRows) {
+    const id = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
+    if (id && !hydratedByCode.has(id)) hydratedByCode.set(id, row);
+  }
+  return matchedSiblings.map((row) => {
+    const id = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
+    return (id && hydratedByCode.get(id)) || row;
+  });
+}
+
+function enrichNormalizedAbsFromSiblingRows(normalized = {}, siblingRows = []) {
+  if (!normalized?.isAbs || !siblingRows.length) return normalized;
+  const absInfo = normalized.absInfo ? { ...normalized.absInfo } : null;
+  if (!absInfo) return normalized;
+  const next = { ...normalized, absInfo };
+  if (!absInfo.creditEnhancementParty) {
+    const gura = pickFirstStringFromRows(siblingRows, ["gura_name", "guraName", "guarantor"]);
+    const entity = pickFirstStringFromRows(siblingRows, ["abs_credit_entity", "absCreditEntity", "abs_crdt_enty_inst_full_nm"]);
+    if (gura) {
+      absInfo.creditEnhancementParty = gura;
+      absInfo.creditEnhancementType = absInfo.creditEnhancementType || "担保人（连带责任保证）";
+    } else if (entity) {
+      absInfo.creditEnhancementParty = entity;
+      absInfo.creditEnhancementType = absInfo.creditEnhancementType || "增信主体";
+    }
+  }
+  if (!absInfo.bookDate) {
+    absInfo.bookDate = pickFirstDateStringFromRows(siblingRows, [
+      "subscribe_date", "subscribeDate", "book_date", "bookDate",
+      "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate",
+    ]);
+  }
+  if (!next.subscribeDate && absInfo.bookDate) next.subscribeDate = absInfo.bookDate;
+  return next;
 }
 
 function isAbsLookupText(value = "") {
@@ -1368,7 +1570,7 @@ function pickTextByKeyHints(rows, patterns) {
   return "";
 }
 
-function extractAbsTrancheLevel(row = {}) {
+function extractAbsTrancheLevel(row = {}, { hasNumberedA = false } = {}) {
   const explicit = pickFirstString(row, [
     "tranche_level", "trancheLevel",
     "priority_level", "priorityLevel",
@@ -1383,17 +1585,24 @@ function extractAbsTrancheLevel(row = {}) {
     pickFirstString(row, ["bond_full_name", "bondFullName"]),
   ].filter(Boolean).join(" ");
   const match = String(source || "").match(/(优先[ABC]?\d*级?|优先级|次级|劣后级?|夹层级?)/i);
-  if (match?.[1] || explicit) return (match?.[1] || explicit || "").replace(/级?$/, (value) => value ? "级" : "").trim();
+  if (match?.[1] || explicit) {
+    const raw = (match?.[1] || explicit || "").trim();
+    if (/^夹层/i.test(raw)) return "夹层";
+    if (/^(?:次|劣后)/i.test(raw)) return "次级";
+    return raw.replace(/级?$/, (value) => value ? "级" : "").trim();
+  }
   const shortName = pickFirstString(row, ["sec_short_name", "secShortName"]);
+  if (/(?:次级?|劣后?|SUB)$/i.test(shortName)) return "次级";
+  if (/夹层级?$/i.test(shortName)) return "夹层";
   const suffix = String(shortName || "").match(/(?:\d)(A\d?|B\d?|C\d?)$/i)?.[1];
-  return absClassNameFromShortSuffix(suffix);
+  return absClassNameFromShortSuffix(suffix, { hasNumberedA });
 }
 
-function absClassNameFromShortSuffix(suffix = "") {
+function absClassNameFromShortSuffix(suffix = "", { hasNumberedA = false } = {}) {
   const value = String(suffix || "").toUpperCase();
   if (value === "A") return "优先A1级";
-  if (value === "B") return "优先A2级";
-  if (value === "C") return "次级";
+  if (value === "B") return hasNumberedA ? "优先B级" : "优先A2级";
+  if (value === "C") return hasNumberedA ? "优先C级" : "次级";
   if (/^A\d+$/.test(value)) return `优先${value}级`;
   if (/^[BC]\d+$/.test(value)) return `优先${value}级`;
   return "";
@@ -1411,8 +1620,8 @@ function pickAbsDebtRating(row = {}) {
   if (parsed.rating) return parsed.rating;
   for (const item of flattenDmValues(row)) {
     const key = String(item.key || "");
-    if (/subject|issuer|main|主体|发行人/i.test(key)) continue;
-    if (!/(bond|debt|credit|security|tranche|rating|grade|债项|信用|评级|级别|等级)/i.test(key)) continue;
+    if (/^_qb\b|subject|issuer|main|augment|type|subtype|code|status|market|freq|matu|date|name|entity|主体|发行人|增信|类型|代码|名称|日期|期限/i.test(key)) continue;
+    if (!/(rating|grade|债项.*级|评级|信用等级|信用级别)/i.test(key)) continue;
     const rating = parseRatingWithAgency(item.value).rating;
     if (rating) return rating;
   }
@@ -1550,6 +1759,8 @@ async function lookupDmRatingDiscovery(dm, { normalized, basic, primary, company
   asOfDate = "",
   preIssueOverride = null,
   coreCompat = null,
+  mode = "",
+  companyPromise = null,
 } = {}) {
   const sources = [
     { name: "basicInfo", raw: basic.raw, rows: basic.rows || [] },
@@ -1567,8 +1778,9 @@ async function lookupDmRatingDiscovery(dm, { normalized, basic, primary, company
     extractRatingsFromDmSources(sources, { includeImplied }),
     coreCompat || { values: {}, matches: {}, authoritativeFields: [] },
   );
+  const allowPeerImplied = Boolean(includeImplied && !normalized?.isAbs);
   const overlapPreIssuePeer = Boolean(
-    includeImplied
+    allowPeerImplied
     && preIssue.confirmed
     && !normalized?.impliedRating
     && !compatible.values?.impliedRating
@@ -1577,9 +1789,13 @@ async function lookupDmRatingDiscovery(dm, { normalized, basic, primary, company
   );
 
   const fetchOutstandingAndPeer = async ({ needPeer }) => {
+    const resolvedCompany = companyPromise ? await companyPromise.catch(() => null) : company;
+    const resolvedSocietyCode = societyCode
+      || pickFirstString(firstRow(resolvedCompany), ["society_code", "societyCode"])
+      || "";
     const outstandingPayloads = [];
     if (issuerName) outstandingPayloads.push({ issuerFullName: issuerName });
-    if (societyCode) outstandingPayloads.push({ societyCode });
+    if (resolvedSocietyCode) outstandingPayloads.push({ societyCode: resolvedSocietyCode });
     const outSources = [];
     const outErrors = [];
     const outstandingRows = [];
@@ -1624,11 +1840,11 @@ async function lookupDmRatingDiscovery(dm, { normalized, basic, primary, company
   let overlapped = null;
   if (overlapPreIssuePeer) {
     [dedicated, overlapped] = await Promise.all([
-      lookupDedicatedDmRatingSources(dm, normalized, { includeImplied, includeDefaultRate, asOfDate }),
+      lookupDedicatedDmRatingSources(dm, normalized, { includeImplied, includeDefaultRate, asOfDate, mode, companyPromise }),
       fetchOutstandingAndPeer({ needPeer: true }),
     ]);
   } else {
-    dedicated = await lookupDedicatedDmRatingSources(dm, normalized, { includeImplied, includeDefaultRate, asOfDate });
+    dedicated = await lookupDedicatedDmRatingSources(dm, normalized, { includeImplied, includeDefaultRate, asOfDate, mode, companyPromise });
   }
   // Dedicated records have already been filtered by bond identity and as-of date.
   // Do not run their raw rows through the generic discovery path again.
@@ -1641,9 +1857,9 @@ async function lookupDmRatingDiscovery(dm, { normalized, basic, primary, company
 
   let discovered = initial;
   let peerImpliedRating = {
-    eligible: Boolean(includeImplied && preIssue.confirmed && !normalized?.impliedRating && !discovered.values?.impliedRating),
-    status: "not_needed",
-    reason: preIssue.reason,
+    eligible: Boolean(allowPeerImplied && preIssue.confirmed && !normalized?.impliedRating && !discovered.values?.impliedRating),
+    status: normalized?.isAbs ? "skipped_abs" : "not_needed",
+    reason: normalized?.isAbs ? "abs_no_originator_peer_implied" : preIssue.reason,
     evidenceDate: preIssue.evidenceDate,
     evidenceStatus: preIssue.evidenceStatus,
   };
@@ -1661,11 +1877,15 @@ async function lookupDmRatingDiscovery(dm, { normalized, basic, primary, company
     return { ...discovered, sources, errors, peerImpliedRating };
   }
 
+  if (normalized?.isAbs) {
+    return { ...discovered, sources, errors, peerImpliedRating };
+  }
+
   const sequential = await fetchOutstandingAndPeer({ needPeer: false });
   sources.push(...sequential.outSources);
   errors.push(...sequential.outErrors);
   discovered = mergeRatingDiscoveries(discovered, sequential.outDiscovery);
-  peerImpliedRating.eligible = Boolean(includeImplied && preIssue.confirmed && !normalized?.impliedRating && !discovered.values?.impliedRating);
+  peerImpliedRating.eligible = Boolean(allowPeerImplied && preIssue.confirmed && !normalized?.impliedRating && !discovered.values?.impliedRating);
   if (peerImpliedRating.eligible) {
     const peer = await lookupIssuerPeerImpliedRating(dm, {
       rows: sequential.outstandingRows,
@@ -1880,25 +2100,43 @@ function chunk(values = [], size = 5) {
   return result;
 }
 
-async function lookupDedicatedDmRatingSources(dm, normalized, { includeImplied = true, includeDefaultRate = true, asOfDate = "" } = {}) {
-  const issuerPayload = normalized?.societyCode
-    ? { societyCodeList: [normalized.societyCode] }
-    : normalized?.issuerName
-      ? { comChiNameList: [normalized.issuerName] }
-      : null;
-  const bondPayload = normalized?.securityId
+async function lookupDedicatedDmRatingSources(dm, normalized, {
+  includeImplied = true,
+  includeDefaultRate = true,
+  asOfDate = "",
+  mode = "",
+  companyPromise = null,
+} = {}) {
+  const skipOriginatorCompanyRating = Boolean(mode === "qb" && normalized?.isAbs && !normalized?.subjectRating);
+  const issuerPayload = skipOriginatorCompanyRating
+    ? null
+    : normalized?.societyCode
+      ? { societyCodeList: [normalized.societyCode] }
+      : normalized?.issuerName
+        ? { comChiNameList: [normalized.issuerName] }
+        : null;
+  const absTargets = normalized?.isAbs && Array.isArray(normalized?.absTrancheTargets)
+    ? normalized.absTrancheTargets
+    : [];
+  const absSecurityIds = uniqueStrings(absTargets.map((item) => item?.securityId).filter(Boolean)).slice(0, 12);
+  const absShortNames = uniqueStrings(absTargets.map((item) => item?.shortName).filter(Boolean)).slice(0, 12);
+  const bondPayload = absSecurityIds.length
+    ? { securityIdList: absSecurityIds }
+    : absShortNames.length
+      ? { secShortNameList: absShortNames }
+      : normalized?.securityId
+        ? { securityIdList: [normalized.securityId] }
+        : normalized?.shortName
+          ? { secShortNameList: [normalized.shortName] }
+          : null;
+  const ownBondPayload = normalized?.securityId
     ? { securityIdList: [normalized.securityId] }
     : normalized?.shortName
       ? { secShortNameList: [normalized.shortName] }
       : null;
   const dateWindow = dmDailyRatingWindow(asOfDate);
-  const requests = [
-    ...(issuerPayload ? [{ name: "companyRating", path: COMPANY_RATING_PATH, payload: issuerPayload }] : []),
-    ...(bondPayload ? [{ name: "bondRating", path: BOND_RATING_PATH, payload: bondPayload }] : []),
-    ...(bondPayload && includeImplied ? [{ name: "bondImpliedRating", path: IMPLIED_RATING_PATH, payload: { ...bondPayload, ...dateWindow } }] : []),
-    ...(bondPayload && includeDefaultRate ? [{ name: "bondDefaultRate", path: DEFAULT_RATE_PATH, payload: { ...bondPayload, ...dateWindow } }] : []),
-  ];
-  const results = await Promise.all(requests.map(async (request) => {
+  let resolvedSocietyCode = normalized?.societyCode || "";
+  const runRequest = async (request) => {
     try {
       const raw = await dm.post(request.path, request.payload);
       return {
@@ -1916,15 +2154,42 @@ async function lookupDedicatedDmRatingSources(dm, normalized, { includeImplied =
         },
       };
     }
-  }));
+  };
+  const tasks = [
+    ...(bondPayload ? [runRequest({ name: "bondRating", path: BOND_RATING_PATH, payload: bondPayload })] : []),
+    ...(ownBondPayload && includeImplied && !normalized?.isAbs ? [runRequest({ name: "bondImpliedRating", path: IMPLIED_RATING_PATH, payload: { ...ownBondPayload, ...dateWindow } })] : []),
+    ...(ownBondPayload && includeDefaultRate ? [runRequest({ name: "bondDefaultRate", path: DEFAULT_RATE_PATH, payload: { ...ownBondPayload, ...dateWindow } })] : []),
+  ];
+  if (!skipOriginatorCompanyRating) {
+    if (companyPromise && !resolvedSocietyCode) {
+      tasks.unshift((async () => {
+        const company = await companyPromise.catch(() => null);
+        const companySocietyCode = pickFirstString(firstRow(company), ["society_code", "societyCode"]);
+        if (companySocietyCode) resolvedSocietyCode = companySocietyCode;
+        const payload = companySocietyCode
+          ? { societyCodeList: [companySocietyCode] }
+          : normalized?.issuerName
+            ? { comChiNameList: [normalized.issuerName] }
+            : null;
+        if (!payload) return { source: null, error: null };
+        return runRequest({ name: "companyRating", path: COMPANY_RATING_PATH, payload });
+      })());
+    } else if (issuerPayload) {
+      tasks.unshift(runRequest({ name: "companyRating", path: COMPANY_RATING_PATH, payload: issuerPayload }));
+    }
+  }
+  const results = await Promise.all(tasks);
   const sources = results.map((result) => result.source).filter(Boolean);
   const errors = results.map((result) => result.error).filter(Boolean);
   const values = {};
   const matches = {};
   const sourceByName = Object.fromEntries(sources.map((source) => [source.name, source]));
+  const companyNormalized = resolvedSocietyCode && resolvedSocietyCode !== normalized?.societyCode
+    ? { ...normalized, societyCode: resolvedSocietyCode }
+    : normalized;
 
   const companyRow = latestDmRatingRow(sourceByName.companyRating?.rows, asOfDate, (row) => (
-    dmCompanyRatingRowMatches(row, normalized)
+    dmCompanyRatingRowMatches(row, companyNormalized)
     && Boolean(externalDmRating(row, { requireInstitution: true }))
   ));
   const companyRating = externalDmRating(companyRow, { requireInstitution: true });
@@ -1949,6 +2214,29 @@ async function lookupDedicatedDmRatingSources(dm, normalized, { includeImplied =
     values.bondRatingOutlook = bondRating.outlook;
     matches.bondRating = dedicatedRatingMatch("bondRating", BOND_RATING_PATH, "rating", bondRating.rating, bondRating.date, bondRow);
     matches.bondRatingAgency = dedicatedRatingMatch("bondRating", BOND_RATING_PATH, "rating_institution_short_name", bondRating.institution, bondRating.date, bondRow);
+  }
+  if (absTargets.length && sourceByName.bondRating?.rows?.length) {
+    const absTrancheRatings = {};
+    for (const target of absTargets) {
+      const targetRow = latestDmRatingRow(sourceByName.bondRating.rows, asOfDate, (row) => (
+        dmBondRatingRowMatches(row, target) && Boolean(externalDmRating(row, { requireInstitution: true }))
+      ));
+      const parsed = externalDmRating(targetRow, { requireInstitution: true });
+      if (!parsed) continue;
+      const key = normalizeSecurityId(target.securityId) || normalizeLookupName(target.shortName);
+      if (!key) continue;
+      absTrancheRatings[key] = {
+        securityId: target.securityId || pickFirstString(targetRow, ["security_id", "securityId"]),
+        shortName: target.shortName || pickFirstString(targetRow, ["sec_short_name", "secShortName"]),
+        debtRating: parsed.rating,
+        debtRatingAgency: parsed.institution,
+        ratingDate: parsed.date,
+        provider: fieldProvider(targetRow, ["rating", "bond_ratinglevel_latest"]),
+      };
+    }
+    if (Object.keys(absTrancheRatings).length) {
+      values.absTrancheRatings = absTrancheRatings;
+    }
   }
 
   const impliedRow = latestDmRatingRow(sourceByName.bondImpliedRating?.rows, asOfDate, (row) => (
@@ -2163,7 +2451,7 @@ function ratingKeyMatches(key, kind) {
 
 function parseRatingWithAgency(value) {
   const text = String(value || "").trim();
-  const match = text.match(/(?:^|[^A-Z0-9])(AAA|AA\+|AA\(2\)|AA-|AA|A\+|A-|A|BBB\+|BBB-|BBB|BB\+|BB-|BB|B\+|B-|B)(?:\s*[\(（]\s*([^)）]+?)\s*[\)）])?/i);
+  const match = text.match(/(?:^|[^A-Z0-9])(AAA|AA\+|AA\(2\)|AA-|AA|A\+|A-|A|BBB\+|BBB-|BBB|BB\+|BB-|BB|B\+|B-|B)(?=$|[^A-Z0-9])(?:\s*[\(（]\s*([^)）]+?)\s*[\)）])?/i);
   return {
     rating: match?.[1]?.toUpperCase() || "",
     agency: normalizeRatingAgencyName(match?.[2]?.trim() || ""),
@@ -2184,6 +2472,10 @@ function applyDmRatingDiscovery(normalized, discovery) {
   const ratingSource = { ...(next.ratingSource || {}) };
   const issuerPeerFields = new Set(["impliedRating", "impliedRatingBasis", "impliedRatingAsOf", "cbImpliedRating", "csImpliedRating"]);
   for (const [field, value] of Object.entries(values)) {
+    if (field === "absTrancheRatings" && value && typeof value === "object") {
+      next.absTrancheRatings = { ...(next.absTrancheRatings || {}), ...value };
+      continue;
+    }
     const family = field.startsWith('subjectRating') || field === 'ratingAgency' ? 'subjectRating'
       : field.startsWith('bondRating') ? 'bondRating' : issuerPeerFields.has(field) ? 'impliedRating' : 'defaultRateAsOf';
     const match = discovery?.matches?.[field] || discovery?.matches?.[family];
@@ -2525,8 +2817,8 @@ function applyIssuerIdentityFallback(normalized, issuerIdentity) {
   };
 }
 
-function lookupIssueGroup(data, normalized, query, primary, basic) {
-  const dmGroup = buildIssueGroupFromDmRows(normalized, query, primary, basic);
+function lookupIssueGroup(data, normalized, query, primary, basic, extraRows = []) {
+  const dmGroup = buildIssueGroupFromDmRows(normalized, query, primary, basic, extraRows);
   let dbGroup = null;
   if (data) {
     const projects = Array.isArray(data?.projects) ? data.projects : [];
@@ -2540,17 +2832,32 @@ function lookupIssueGroup(data, normalized, query, primary, basic) {
 }
 
 function applyNormalizedBondRatingToIssueGroup(group, normalized) {
-  if (!group?.tranches?.length || !normalized?.bondRating) return group;
+  if (!group?.tranches?.length) return group;
+  const trancheMap = normalized?.absTrancheRatings || {};
+  const hasMap = Object.keys(trancheMap).length > 0;
+  if (!normalized?.bondRating && !hasMap) return group;
   const target = { shortName: normalized.shortName || "", securityId: normalized.securityId || "" };
   return {
     ...group,
-    tranches: group.tranches.map((tranche) => issueTranchesMatch(tranche, target)
-      ? {
+    tranches: group.tranches.map((tranche) => {
+      const mapped = hasMap
+        ? (trancheMap[normalizeSecurityId(tranche.securityId)] || trancheMap[normalizeLookupName(tranche.shortName)] || null)
+        : null;
+      if (mapped?.debtRating) {
+        return {
           ...tranche,
-          debtRating: normalized.bondRating,
-          debtRatingAgency: normalized.bondRatingAgency || tranche.debtRatingAgency || "",
-        }
-      : tranche),
+          debtRating: mapped.debtRating,
+          debtRatingAgency: mapped.debtRatingAgency || tranche.debtRatingAgency || "",
+        };
+      }
+      return normalized?.bondRating && issueTranchesMatch(tranche, target)
+        ? {
+            ...tranche,
+            debtRating: normalized.bondRating,
+            debtRatingAgency: normalized.bondRatingAgency || tranche.debtRatingAgency || "",
+          }
+        : tranche;
+    }),
   };
 }
 
@@ -2643,10 +2950,11 @@ function issueGroupFromProject(project, entries, targets, score) {
   };
 }
 
-function buildIssueGroupFromDmRows(normalized, query, primary, basic) {
+function buildIssueGroupFromDmRows(normalized, query, primary, basic, extraRows = []) {
   const rows = uniqueRowsByKey([
     ...rowsFromDm(primary?.raw),
     ...rowsFromDm(basic?.raw),
+    ...(Array.isArray(extraRows) ? extraRows : []),
   ]);
   if (!rows.length) return null;
   if (normalized?.isAbs || normalized?.absInfo) {
@@ -2799,22 +3107,28 @@ async function lookupDmGuarantorRatings(dm, input = {}, { asOfDate = "" } = {}) 
   const names = uniqueStrings(guaranteeInfo.guarantors.map((item) => item.name));
   if (!names.length) return { guaranteeInfo, sources: [], errors: [] };
 
-  const sources = [];
-  const errors = [];
-  for (const [index, batch] of chunk(names, 5).entries()) {
+  const batchResults = await Promise.all(chunk(names, 5).map(async (batch, index) => {
     const payload = { comChiNameList: batch };
     try {
       const raw = await dm.post(COMPANY_RATING_PATH, payload);
-      sources.push({ name: `guarantorCompanyRating${index + 1}`, path: COMPANY_RATING_PATH, raw, rows: rowsFromDm(raw) });
+      return {
+        source: { name: `guarantorCompanyRating${index + 1}`, path: COMPANY_RATING_PATH, raw, rows: rowsFromDm(raw) },
+        error: null,
+      };
     } catch (error) {
-      errors.push({
-        source: "guarantorCompanyRating",
-        path: COMPANY_RATING_PATH,
-        payloadKeys: Object.keys(payload),
-        error: dmDedicatedRatingError(error),
-      });
+      return {
+        source: null,
+        error: {
+          source: "guarantorCompanyRating",
+          path: COMPANY_RATING_PATH,
+          payloadKeys: Object.keys(payload),
+          error: dmDedicatedRatingError(error),
+        },
+      };
     }
-  }
+  }));
+  const sources = batchResults.map((item) => item.source).filter(Boolean);
+  const errors = batchResults.map((item) => item.error).filter(Boolean);
 
   const ratingRows = sources.flatMap((source) => source.rows || []);
   guaranteeInfo.guarantors = guaranteeInfo.guarantors.map((guarantor) => {
@@ -2860,6 +3174,8 @@ function pickAbsExpectedMaturityDate(row = {}) {
     "pre_maturity_date", "preMaturityDate",
     "plan_maturity_date", "planMaturityDate",
     "est_maturity_date", "estMaturityDate",
+    "pln_pay_date", "plnPayDate", "pln_pay_dt",
+    "matu_pay_date", "matuPayDate",
     "maturity_date", "maturityDate",
     "due_date", "dueDate",
     "expire_date", "expireDate",
@@ -2875,6 +3191,29 @@ function pickAbsExpectedMaturityDate(row = {}) {
   return "";
 }
 
+function absTrancheSeniorityRank(entry = {}) {
+  const level = String(entry.trancheLevel || entry.className || "").trim().toUpperCase();
+  const shortName = String(entry.shortName || "").trim().toUpperCase();
+  if (/次级|劣后/.test(level) || /(?:次级?|劣后?|SUB)$/i.test(shortName)) return [900, 0, shortName];
+  if (/夹层/.test(level) || /夹层/i.test(shortName)) return [400, 0, shortName];
+  const explicit = level.match(/优先([ABC])(\d+)?级?/) || shortName.match(/\d([ABC])(\d+)?$/);
+  if (explicit) {
+    const letterRank = explicit[1] === "A" ? 100 : explicit[1] === "B" ? 200 : 300;
+    const numRank = explicit[2] ? Number(explicit[2]) : 0;
+    return [letterRank, numRank, shortName];
+  }
+  if (/优先/.test(level)) return [390, 0, shortName];
+  return [500, 0, shortName];
+}
+
+function sortAbsIssueEntries(entries = []) {
+  return [...entries].sort((left, right) => {
+    const a = absTrancheSeniorityRank(left);
+    const b = absTrancheSeniorityRank(right);
+    return (a[0] - b[0]) || (a[1] - b[1]) || a[2].localeCompare(b[2], "zh-Hans-CN");
+  });
+}
+
 function buildAbsIssueGroupFromDmRows(normalized, query, rows) {
   const targets = issueGroupTargets(normalized, query);
   const issuerTarget = normalizeIssuerMatchText(normalized?.issuerName || "");
@@ -2882,9 +3221,12 @@ function buildAbsIssueGroupFromDmRows(normalized, query, rows) {
     normalized?.absInfo?.planName,
     normalized?.fullName,
     query?.fullName,
-    query?.shortName,
   ]).map(normalizeAbsPlanComparable).filter(Boolean);
-  const subscribeDate = normalized?.subscribeDate || normalized?.absInfo?.bookDate || "";
+  const seriesPrefixes = uniqueStrings([
+    normalized?.shortName,
+    query?.shortName,
+  ].flatMap(splitCombinedShortNames).map(absShortNameSeriesPrefix)).filter(Boolean);
+  const subscribeDate = normalized?.subscribeDate || normalized?.absInfo?.bookDate || normalized?.issueStartDate || "";
   const candidates = rows.filter((row) => {
     if (!isAbsLookupText(rowAbsSearchText(row))) return false;
     const rowPlans = rowFullNames(row)
@@ -2896,18 +3238,31 @@ function buildAbsIssueGroupFromDmRows(normalized, query, rows) {
       ])
       .map(normalizeAbsPlanComparable)
       .filter(Boolean);
+    const rowPrefixes = rowShortNames(row).map(absShortNameSeriesPrefix).filter(Boolean);
     const planMatched = planTargets.length
-      ? rowPlans.some((rowPlan) => planTargets.some((target) => absPlanMatches(rowPlan, target)))
+      ? (rowPlans.length
+        ? rowPlans.some((rowPlan) => planTargets.some((target) => absPlanMatches(rowPlan, target)))
+        : Boolean(seriesPrefixes.length && rowPrefixes.some((prefix) => seriesPrefixes.includes(prefix))))
       : true;
     if (!planMatched) return false;
     const rowIssuer = normalizeIssuerMatchText(pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]));
     if (issuerTarget && rowIssuer && issuerMatchScore(rowIssuer, issuerTarget) < 75) return false;
-    const rowDate = pickFirstDateString(row, ["subscribe_date", "subscribeDate", "book_date", "bookDate", "issue_start_date", "issueStartDate"]);
-    if (subscribeDate && rowDate && rowDate !== subscribeDate) return false;
+    const rowDate = pickFirstDateString(row, ["subscribe_date", "subscribeDate", "book_date", "bookDate", "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate"]);
+    if (subscribeDate && rowDate && !compatibleIssuanceDates(subscribeDate, rowDate, { sameSeries: true })) return false;
     return true;
   });
-  const entries = uniqueIssueEntries(candidates.map(dmRowIssueEntry).filter((entry) => entry.shortName || entry.securityId));
-  if (entries.length < 2) return null;
+  const rawEntries = uniqueIssueEntries(candidates.map(dmRowIssueEntry).filter((entry) => entry.shortName || entry.securityId));
+  if (rawEntries.length < 1) return null;
+  const hasNumberedA = rawEntries.some((entry) => /\dA\d+$/i.test(entry.shortName || ""));
+  const entries = sortAbsIssueEntries(rawEntries.map((entry) => {
+    if (!hasNumberedA) return entry;
+    const hasExplicitNameLevel = /(优先[ABC]?\d*级?|次级|劣后|夹层)/.test(entry.fullName || "");
+    if (hasExplicitNameLevel) return entry;
+    const suffix = String(entry.shortName || "").match(/\d([BC])$/i)?.[1]?.toUpperCase() || "";
+    if (suffix === "B") return { ...entry, trancheLevel: "优先B级" };
+    if (suffix === "C") return { ...entry, trancheLevel: "优先C级" };
+    return entry;
+  }));
   const totalScale = normalized?.absInfo?.totalScale
     ?? sumIssueEntryScales(entries.map((entry) => entry.actualScale ?? entry.planScale));
   return {
@@ -2970,8 +3325,8 @@ function sumIssueEntryScales(values = []) {
 }
 
 function issueGroupTargets(normalized, query) {
-  const inputNames = uniqueStrings([query?.shortName, query?.fullName]);
-  const normalizedNames = uniqueStrings([normalized?.shortName, normalized?.fullName]);
+  const inputNames = uniqueStrings([query?.shortName, ...splitCombinedShortNames(query?.shortName), query?.fullName]);
+  const normalizedNames = uniqueStrings([normalized?.shortName, ...splitCombinedShortNames(normalized?.shortName), normalized?.fullName]);
   const names = uniqueStrings([...inputNames, ...normalizedNames]);
   const splitNames = names.flatMap((name) => splitCombinedShortNames(name));
   const inputSecurityIds = uniqueStrings([query?.securityId].map(normalizeSecurityId));
@@ -3207,6 +3562,7 @@ function entryMatchesTargets(entry, names, securityIds) {
 function shouldExposeIssueGroup(group, query, normalized) {
   if (!group?.tranches?.length) return false;
   if (group.tranches.length >= 2) return true;
+  if (/^(ABS|ABN)$/i.test(String(group.instrumentType || "")) && (normalized?.isAbs || normalized?.absInfo)) return true;
   if (group.tranches.some((tranche) => tranche.status === "reallocated")) return true;
   const inputName = normalizeLookupName(query?.shortName);
   const normalizedName = normalizeLookupName(normalized?.shortName);
@@ -3272,6 +3628,15 @@ function splitCombinedShortNames(value = "") {
   const parts = core.split("/").map((part) => part.trim()).filter(Boolean);
   if (parts.length <= 1) return parts;
   const first = parts[0];
+  const absTrancheBase = first.match(/^(.*?\d)([A-Z]\d+)$/i);
+  if (absTrancheBase && parts.slice(1).every((part) => /^(?:[A-Z]\d*|\d+|次|次级|劣|劣后|SUB)$/iu.test(part))) {
+    const letterPrefix = absTrancheBase[2][0].toUpperCase();
+    return [first, ...parts.slice(1).map((part) => {
+      if (/^\d+$/.test(part)) return `${absTrancheBase[1]}${letterPrefix}${part}`;
+      if (/^[A-Z]\d*$/i.test(part)) return `${absTrancheBase[1]}${part.toUpperCase()}`;
+      return `${absTrancheBase[1]}${part}`;
+    })].map((name) => name + label);
+  }
   const numberBase = first.match(/^(.*?)(\d{1,3})$/);
   if (numberBase && parts.slice(1).every((part) => /^\d{1,3}$/.test(part))) {
     const width = numberBase[2].length;
@@ -3844,36 +4209,58 @@ export function makeDmClient(env, request, options = {}) {
   const appKey = env.INNO_APP_KEY;
   const appSecret = env.INNO_APP_SECRET || env.INNO_SM4_KEY;
   const baseUrl = (env.INNO_BASE_URL || DM_BASE_URL).replace(/\/+$/, "");
+  const edgeCache = options.edgeCache !== undefined ? options.edgeCache : defaultDmEdgeCache();
+  const waitUntil = options.waitUntil;
+  const today = options.today || chinaDate(new Date());
+  const inflight = new Map();
   const rawClient = {
     async post(path, data, postOptions = {}) {
       if (!appKey || !appSecret) throw new Error('DM 凭据未配置。');
-      const payload = sm4EncryptToBase64Url(JSON.stringify(data), appSecret);
-      const response = await fetch(`${baseUrl}${path}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": request.headers.get("User-Agent") || "Mozilla/5.0 Cloudflare Pages",
-          "X-Dm-App-Key": appKey,
-        },
-        body: payload,
-        signal: postOptions.signal,
+      const params = data && typeof data === "object" ? data : {};
+      const cacheKey = `${path}|${canonicalDmParamsString(params)}`;
+      if (inflight.has(cacheKey)) return inflight.get(cacheKey);
+      const task = (async () => {
+        if (edgeCache) {
+          const cached = await readDmEdgeCache(edgeCache, { path, params, today });
+          if (cached !== null) return cached;
+        }
+        const payload = sm4EncryptToBase64Url(JSON.stringify(data), appSecret);
+        const response = await fetch(`${baseUrl}${path}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent": request.headers.get("User-Agent") || "Mozilla/5.0 Cloudflare Pages",
+            "X-Dm-App-Key": appKey,
+          },
+          body: payload,
+          signal: postOptions.signal,
+        });
+        const text = await response.text();
+        if (!response.ok) throw new Error(`DM HTTP ${response.status}: ${text.slice(0, 300)}`);
+        let content;
+        try {
+          content = JSON.parse(text);
+        } catch {
+          content = text;
+        }
+        const encrypted = extractDmEncryptedPayload(content);
+        const parsed = typeof encrypted === "string"
+          ? JSON.parse(decryptDmPayload(encrypted, appSecret, { content, response, text }))
+          : encrypted;
+        if (parsed && typeof parsed === "object" && "code" in parsed && parsed.code !== 0) {
+          throw new Error(`DM API ${parsed.code}: ${parsed.message || "unknown error"}`);
+        }
+        const result = parsed?.data ?? parsed;
+        if (edgeCache) {
+          writeDmEdgeCache(edgeCache, { path, params, today, data: result, waitUntil });
+        }
+        return result;
+      })();
+      inflight.set(cacheKey, task);
+      task.catch(() => {
+        if (inflight.get(cacheKey) === task) inflight.delete(cacheKey);
       });
-      const text = await response.text();
-      if (!response.ok) throw new Error(`DM HTTP ${response.status}: ${text.slice(0, 300)}`);
-      let content;
-      try {
-        content = JSON.parse(text);
-      } catch {
-        content = text;
-      }
-      const encrypted = extractDmEncryptedPayload(content);
-      const parsed = typeof encrypted === "string"
-        ? JSON.parse(decryptDmPayload(encrypted, appSecret, { content, response, text }))
-        : encrypted;
-      if (parsed && typeof parsed === "object" && "code" in parsed && parsed.code !== 0) {
-        throw new Error(`DM API ${parsed.code}: ${parsed.message || "unknown error"}`);
-      }
-      return parsed?.data ?? parsed;
+      return task;
     },
   };
   return createFallbackClient(env, request, rawClient, options);

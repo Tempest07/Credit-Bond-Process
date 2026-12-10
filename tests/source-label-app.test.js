@@ -316,3 +316,83 @@ test('two-stage runProjectDmLookup unlocks immediately on Stage 1, completes Sta
   await enrichPromise;
   assert.equal(appliedEnrich.length, 1);
 });
+
+test('frontend short-TTL lookup cache serves repeat queries without fetch and clears on data source switch', async () => {
+  const h = harness('qb');
+  const calls = [];
+  const appliedCore = [];
+  const appliedEnrich = [];
+  Object.assign(h.context, {
+    project: {}, projectDmEnrichRequest: null, dataSourceGeneration: 0,
+    PROJECT_DM_LOOKUP_CACHE_TTL_MS: 45_000, PROJECT_DM_LOOKUP_CACHE_MAX: 30,
+    projectDmLookupCache: new Map(),
+    valuationAssistTimer: null, valuationAssistController: null,
+    policyCurveController: null, valuationAssistRequestKey: '', renderedValuationPayload: null,
+    secondaryPendingDmLoading: false, secondaryLedgerDmLoading: false,
+    secondaryPendingDmAttemptKey: '', secondaryLedgerDmAttemptKey: '', clearTimeout,
+    briefTemplatePlaceholders: () => [], looksLikeSecurityId: () => false, authHeaders: () => ({ Authorization: 'Bearer test' }), showToast() {},
+    fetch: (url, options) => {
+      const idx = calls.length;
+      calls.push({ url, options });
+      if (url.includes('stage=core')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            stage: 'core',
+            enrichmentPending: true,
+            enrichToken: `tok-${idx}`,
+            source: 'QB',
+            normalized: { shortName: '26HX2A1', isAbs: true },
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          stage: 'enrich',
+          enrichmentPending: false,
+          source: 'QB',
+          normalized: { shortName: '26HX2A1', isAbs: true, absTrancheRatings: { '273622.SH': { debtRating: 'AAA' } } },
+        }),
+      });
+    },
+    renderProjectDmAssist() {},
+    applyDmLookupToCurrentProject: payload => appliedCore.push(payload),
+    applyDmLookupEnrichmentToCurrentProject: payload => appliedEnrich.push(payload),
+    pushProjectDmHistoryFromCurrent() {},
+    resetModelValuationAssist() {}, paymentTodoCodes: { resetDataSource() {} },
+    bondListController: { resetDataSource() {} }, realtimeQuoteController: { resetDataSource() {} },
+    updateSecondaryPendingControls() {}, updateSecondaryLedgerControls() {},
+  });
+  loadFunctions(h.context, [
+    'projectDmLookupCacheKey', 'readProjectDmLookupCache', 'writeProjectDmLookupCache',
+    'runProjectDmLookup', 'startProjectDmLookupEnrichment', 'cancelProjectDmEnrichment',
+    'cancelProjectDmLookup', 'cancelDmLookup', 'handleDataSourceChange',
+  ]);
+
+  // First lookup populates cache (Stage 1 + Stage 2).
+  await h.context.runProjectDmLookup('26HX2A1');
+  await h.context.projectDmEnrichRequest?.promise;
+  assert.equal(calls.length, 2);
+  assert.equal(appliedCore.length, 1);
+  assert.equal(appliedEnrich.length, 1);
+
+  // Repeat lookup hits session cache with 0 network calls and applies both core + enrich.
+  await h.context.runProjectDmLookup('26HX2A1');
+  assert.equal(calls.length, 2);
+  assert.equal(appliedCore.length, 2);
+  assert.equal(appliedEnrich.length, 2);
+  assert.equal(h.$('#projectDmStatus').textContent, '已读取资料');
+
+  // Switching data source clears the cache so the next lookup fetches fresh data.
+  h.context.mode = 'dm';
+  h.context.handleDataSourceChange();
+  assert.equal(h.context.projectDmLookupCache.size, 0);
+  await h.context.runProjectDmLookup('26HX2A1');
+  await h.context.projectDmEnrichRequest?.promise;
+  assert.equal(calls.length, 4);
+});

@@ -1,5 +1,5 @@
-import { parseProjectBrief,splitProjectBriefs } from './core.js?v=20261210v554';
-import { PROJECT_INTAKE_LABELS } from './project-intake-ai.js?v=20261210v554';
+import { parseProjectBrief,splitProjectBriefs } from './core.js?v=20261210v5541';
+import { PROJECT_INTAKE_LABELS } from './project-intake-ai.js?v=20261210v5541';
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 
 export function createProjectIntakeController({container,getHeaders=()=>({}),onApply,onNotice=()=>{},fetchImpl=fetch}) {
