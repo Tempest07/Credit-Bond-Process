@@ -1084,7 +1084,10 @@ function dmLookupSuggestionFromRow(row, score, reasons = []) {
     tenor: pickFirstString(row, ["bond_issue_tenor", "bondIssueTenor", "bond_matu", "bondMatu"]),
     issueScaleYi: Number.isFinite(scaleWan) ? round(scaleWan / 10000, 4) : null,
     inquiryRange: normalizeInquiryRange(pickFirstString(row, ["subscribe_rate", "subscribeRate"])),
-    subscribeDate: pickFirstDateString(row, ["subscribe_date", "subscribeDate", "issue_start_date", "issueStartDate"]),
+    subscribeDate: pickFirstDateString(row, [
+      "subscribe_date", "subscribeDate", "book_date", "bookDate",
+      "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate",
+    ]),
     issueStatus: pickFirstString(row, ["issue_status_desc", "issueStatusDesc"]),
     score,
     matchReason: reasons.join("、"),
@@ -1400,6 +1403,36 @@ function absShortNameSeriesPrefix(value = "") {
   return match?.[1] || "";
 }
 
+function shortNameLeadingYear(value = "") {
+  return String(value || "").trim().match(/^(\d{2})[^\d]/)?.[1] || "";
+}
+
+function mergeHydratedAbsRow(baseRow = {}, detailRow = null) {
+  if (!detailRow || typeof detailRow !== "object") return baseRow;
+  const merged = { ...baseRow };
+  for (const [key, value] of Object.entries(detailRow)) {
+    if (value !== null && value !== undefined && value !== "") {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+function absSiblingNeedsHydration(row = {}) {
+  if (!rowFullNames(row).length) return true;
+  if (!pickFirstDateString(row, [
+    "expected_maturity_date", "expectedMaturityDate",
+    "pre_maturity_date", "preMaturityDate",
+    "plan_maturity_date", "planMaturityDate",
+    "matu_pay_date", "matuPayDate",
+  ])) return true;
+  if (!pickFirstDateString(row, [
+    "subscribe_date", "subscribeDate", "book_date", "bookDate",
+    "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate",
+  ])) return true;
+  return false;
+}
+
 async function lookupAbsPlanSiblingRows(dm, { normalized, query, basic, primary, issuerName }) {
   const primaryRows = rowsFromDm(primary?.raw);
   const primaryGroup = buildAbsIssueGroupFromDmRows(normalized, query, primaryRows);
@@ -1414,44 +1447,63 @@ async function lookupAbsPlanSiblingRows(dm, { normalized, query, basic, primary,
   }
   if (!outRows.length) return [];
 
-  const planTargets = uniqueStrings([
+  const rawPlanTargets = uniqueStrings([
     normalized?.absInfo?.planName,
     normalized?.fullName,
     query?.fullName,
-  ]).map(normalizeAbsPlanComparable).filter(Boolean);
+  ]).filter((value) => Boolean(normalizeAbsPlanComparable(value)));
   const seriesPrefixes = uniqueStrings([
     normalized?.shortName,
     query?.shortName,
   ].flatMap(splitCombinedShortNames).map(absShortNameSeriesPrefix)).filter(Boolean);
+  const targetShortYears = uniqueStrings([
+    normalized?.shortName,
+    query?.shortName,
+  ].flatMap(splitCombinedShortNames).map(shortNameLeadingYear)).filter(Boolean);
   const anchorDate = normalized?.subscribeDate || normalized?.absInfo?.bookDate || normalized?.issueStartDate || "";
   const existingCodes = new Set(existingRows.flatMap(rowSecurityIds).map(normalizeSecurityId).filter(Boolean));
 
-  const matchedSiblings = outRows.filter((row) => {
+  const rowMatchesAbsPlan = (row) => {
     if (!isAbsLookupText(rowAbsSearchText(row))) return false;
-    const rowPlans = rowFullNames(row)
+    const rawRowPlans = rowFullNames(row)
       .concat([
         pickFirstString(row, ["special_plan_name", "specialPlanName"]),
         pickFirstString(row, ["asset_support_plan_name", "assetSupportPlanName"]),
         pickFirstString(row, ["plan_name", "planName"]),
         pickFirstString(row, ["product_full_name", "productFullName"]),
       ])
-      .map(normalizeAbsPlanComparable)
-      .filter(Boolean);
-    const planMatched = Boolean(planTargets.length && rowPlans.some((rowPlan) => planTargets.some((target) => absPlanMatches(rowPlan, target))));
-    const rowPrefixes = rowShortNames(row).map(absShortNameSeriesPrefix).filter(Boolean);
-    const prefixMatched = Boolean(seriesPrefixes.length && rowPrefixes.some((prefix) => seriesPrefixes.includes(prefix)));
-    if (!planMatched && !prefixMatched) return false;
+      .filter((value) => Boolean(normalizeAbsPlanComparable(value)));
+    if (rawPlanTargets.length) {
+      if (rawRowPlans.length) {
+        const planMatched = rawRowPlans.some((rowPlan) => rawPlanTargets.some((target) => absPlanMatches(rowPlan, target)));
+        if (!planMatched) return false;
+      } else {
+        const rowPrefixes = rowShortNames(row).map(absShortNameSeriesPrefix).filter(Boolean);
+        const prefixMatched = Boolean(seriesPrefixes.length && rowPrefixes.some((prefix) => seriesPrefixes.includes(prefix)));
+        if (!prefixMatched) return false;
+      }
+    } else {
+      const rowPrefixes = rowShortNames(row).map(absShortNameSeriesPrefix).filter(Boolean);
+      const prefixMatched = Boolean(seriesPrefixes.length && rowPrefixes.some((prefix) => seriesPrefixes.includes(prefix)));
+      if (!prefixMatched) return false;
+    }
+    if (targetShortYears.length) {
+      const candidateYears = uniqueStrings(rowShortNames(row).map(shortNameLeadingYear)).filter(Boolean);
+      if (candidateYears.length && !candidateYears.some((year) => targetShortYears.includes(year))) return false;
+    }
     const rowDate = pickFirstDateString(row, ["subscribe_date", "subscribeDate", "book_date", "bookDate", "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate"]);
     if (anchorDate && rowDate && !compatibleIssuanceDates(anchorDate, rowDate, { sameSeries: true })) {
       const diffDays = Math.abs(Date.parse(`${anchorDate}T00:00:00Z`) - Date.parse(`${rowDate}T00:00:00Z`)) / 86400000;
       if (!Number.isFinite(diffDays) || diffDays > 7) return false;
     }
     return true;
-  });
+  };
+
+  const matchedSiblings = outRows.filter(rowMatchesAbsPlan);
   if (!matchedSiblings.length) return [];
 
   const missingDetailCodes = uniqueStrings(matchedSiblings
-    .filter((row) => !rowFullNames(row).length)
+    .filter(absSiblingNeedsHydration)
     .map((row) => pickFirstString(row, ["security_id", "securityId"]))
     .filter((id) => id && !existingCodes.has(normalizeSecurityId(id)))).slice(0, 12);
 
@@ -1469,10 +1521,12 @@ async function lookupAbsPlanSiblingRows(dm, { normalized, query, basic, primary,
     const id = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
     if (id && !hydratedByCode.has(id)) hydratedByCode.set(id, row);
   }
-  return matchedSiblings.map((row) => {
-    const id = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
-    return (id && hydratedByCode.get(id)) || row;
-  });
+  return matchedSiblings
+    .map((row) => {
+      const id = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
+      return mergeHydratedAbsRow(row, id ? hydratedByCode.get(id) : null);
+    })
+    .filter(rowMatchesAbsPlan);
 }
 
 function enrichNormalizedAbsFromSiblingRows(normalized = {}, siblingRows = []) {
@@ -1516,8 +1570,51 @@ function normalizeAbsPlanName(value = "") {
     .trim();
 }
 
+function normalizeAbsChinesePeriodDigits(value = "") {
+  const digits = { "〇": "0", "零": "0", "一": "1", "二": "2", "两": "2", "三": "3", "四": "4", "五": "5", "六": "6", "七": "7", "八": "8", "九": "9" };
+  return String(value || "")
+    .replace(/[〇零一二三四五六七八九两]{4}(?=年)/gu, (match) => [...match].map((ch) => digits[ch] ?? ch).join(""))
+    .replace(/第([一二三四五六七八九十百零两]+)(期|号|次)/gu, (_, raw, unit) => {
+      let total = 0;
+      let cur = 0;
+      for (const ch of raw) {
+        if (ch === "百") {
+          total += (cur || 1) * 100;
+          cur = 0;
+        } else if (ch === "十") {
+          total += (cur || 1) * 10;
+          cur = 0;
+        } else {
+          cur = Number(digits[ch] ?? 0);
+        }
+      }
+      return `第${total + cur}${unit}`;
+    });
+}
+
+function absPlanCanonicalKey(value = "", { stripTags = false } = {}) {
+  let text = normalizeAbsPlanName(value);
+  if (!text) return "";
+  text = normalizeAbsChinesePeriodDigits(text);
+  if (stripTags) {
+    text = text.replace(/[（(][^()（）]{1,24}[)）]/gu, "");
+  }
+  return normalizeFullNameForLookup(text)
+    .replace(/(20\d{2})年度/gu, "$1年")
+    .replace(/第(\d+)(期|号|次)/gu, "$1$2")
+    .replace(/资产支持专项计划资产支持(?:证券|票据)$/u, "资产支持专项计划")
+    .replace(/资产支持票据资产支持票据$/u, "资产支持票据");
+}
+
+function absPlanComparableKeys(value = "") {
+  return uniqueStrings([
+    absPlanCanonicalKey(value, { stripTags: false }),
+    absPlanCanonicalKey(value, { stripTags: true }),
+  ]);
+}
+
 function normalizeAbsPlanComparable(value = "") {
-  return normalizeFullNameForLookup(normalizeAbsPlanName(value));
+  return absPlanCanonicalKey(value, { stripTags: false });
 }
 
 function pickFirstStringFromRows(rows, keys) {
@@ -3041,7 +3138,10 @@ function dmRowIssueEntry(row) {
     securityId: pickFirstString(row, ["security_id", "securityId"]),
     fullName: pickFirstString(row, ["sec_full_name", "secFullName"]),
     issuerName: pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]),
-    subscribeDate: pickFirstDateString(row, ["subscribe_date", "subscribeDate", "issue_start_date", "issueStartDate"]),
+    subscribeDate: pickFirstDateString(row, [
+      "subscribe_date", "subscribeDate", "book_date", "bookDate",
+      "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate",
+    ]),
     durationText: normalizedTenor,
     planScale: Number.isFinite(planWan) ? round(planWan / 10000, 4) : null,
     actualScale: Number.isFinite(actualWan) ? round(actualWan / 10000, 4) : null,
@@ -3217,34 +3317,41 @@ function sortAbsIssueEntries(entries = []) {
 function buildAbsIssueGroupFromDmRows(normalized, query, rows) {
   const targets = issueGroupTargets(normalized, query);
   const issuerTarget = normalizeIssuerMatchText(normalized?.issuerName || "");
-  const planTargets = uniqueStrings([
+  const rawPlanTargets = uniqueStrings([
     normalized?.absInfo?.planName,
     normalized?.fullName,
     query?.fullName,
-  ]).map(normalizeAbsPlanComparable).filter(Boolean);
+  ]).filter((value) => Boolean(normalizeAbsPlanComparable(value)));
   const seriesPrefixes = uniqueStrings([
     normalized?.shortName,
     query?.shortName,
   ].flatMap(splitCombinedShortNames).map(absShortNameSeriesPrefix)).filter(Boolean);
+  const targetShortYears = uniqueStrings([
+    normalized?.shortName,
+    query?.shortName,
+  ].flatMap(splitCombinedShortNames).map(shortNameLeadingYear)).filter(Boolean);
   const subscribeDate = normalized?.subscribeDate || normalized?.absInfo?.bookDate || normalized?.issueStartDate || "";
   const candidates = rows.filter((row) => {
     if (!isAbsLookupText(rowAbsSearchText(row))) return false;
-    const rowPlans = rowFullNames(row)
+    const rawRowPlans = rowFullNames(row)
       .concat([
         pickFirstString(row, ["special_plan_name", "specialPlanName"]),
         pickFirstString(row, ["asset_support_plan_name", "assetSupportPlanName"]),
         pickFirstString(row, ["plan_name", "planName"]),
         pickFirstString(row, ["product_full_name", "productFullName"]),
       ])
-      .map(normalizeAbsPlanComparable)
-      .filter(Boolean);
+      .filter((value) => Boolean(normalizeAbsPlanComparable(value)));
     const rowPrefixes = rowShortNames(row).map(absShortNameSeriesPrefix).filter(Boolean);
-    const planMatched = planTargets.length
-      ? (rowPlans.length
-        ? rowPlans.some((rowPlan) => planTargets.some((target) => absPlanMatches(rowPlan, target)))
+    const planMatched = rawPlanTargets.length
+      ? (rawRowPlans.length
+        ? rawRowPlans.some((rowPlan) => rawPlanTargets.some((target) => absPlanMatches(rowPlan, target)))
         : Boolean(seriesPrefixes.length && rowPrefixes.some((prefix) => seriesPrefixes.includes(prefix))))
       : true;
     if (!planMatched) return false;
+    if (targetShortYears.length) {
+      const candidateYears = uniqueStrings(rowShortNames(row).map(shortNameLeadingYear)).filter(Boolean);
+      if (candidateYears.length && !candidateYears.some((year) => targetShortYears.includes(year))) return false;
+    }
     const rowIssuer = normalizeIssuerMatchText(pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]));
     if (issuerTarget && rowIssuer && issuerMatchScore(rowIssuer, issuerTarget) < 75) return false;
     const rowDate = pickFirstDateString(row, ["subscribe_date", "subscribeDate", "book_date", "bookDate", "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate"]);
@@ -3289,7 +3396,9 @@ function buildAbsIssueGroupFromDmRows(normalized, query, rows) {
         shortName: entry.shortName,
         securityId: entry.securityId,
         fullName: entry.fullName,
-        planIdentity: normalizeAbsPlanComparable(normalized?.absInfo?.planName || normalized?.fullName),
+        subscribeDate: entry.subscribeDate,
+        planIdentity: normalizeAbsPlanComparable(entry.fullName)
+          || normalizeAbsPlanComparable(normalized?.absInfo?.planName || normalized?.fullName),
         tenor: entry.durationText,
         planScale: entry.planScale,
         actualScale: entry.actualScale,
@@ -3310,13 +3419,17 @@ function buildAbsIssueGroupFromDmRows(normalized, query, rows) {
   };
 }
 
-function absPlanMatches(rowPlan, target) {
-  if (!rowPlan || !target) return false;
-  if (rowPlan === target) return true;
-  if (rowPlan.includes(target) || target.includes(rowPlan)) {
-    return Math.min(rowPlan.length, target.length) / Math.max(rowPlan.length, target.length) >= 0.7;
-  }
-  return stringSimilarity(rowPlan, target) >= 0.82;
+function absPlanMatches(rowPlanRaw, targetRaw) {
+  const rowKeys = absPlanComparableKeys(rowPlanRaw);
+  const targetKeys = absPlanComparableKeys(targetRaw);
+  if (!rowKeys.length || !targetKeys.length) return false;
+  const rowYear = rowKeys[0].match(/(20\d{2})年/)?.[1] || "";
+  const targetYear = targetKeys[0].match(/(20\d{2})年/)?.[1] || "";
+  if (rowYear && targetYear && rowYear !== targetYear) return false;
+  const rowPeriod = rowKeys[0].match(/(\d+)(期|号|次)/);
+  const targetPeriod = targetKeys[0].match(/(\d+)(期|号|次)/);
+  if (rowPeriod && targetPeriod && (rowPeriod[1] !== targetPeriod[1] || rowPeriod[2] !== targetPeriod[2])) return false;
+  return rowKeys.some((rowKey) => targetKeys.includes(rowKey));
 }
 
 function sumIssueEntryScales(values = []) {

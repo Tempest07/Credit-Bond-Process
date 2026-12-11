@@ -3731,3 +3731,82 @@ test("DM lookupPrimaryData runs ABS categories concurrently and stage=enrich run
     globalThis.fetch = originalFetch;
   }
 });
+
+test("DM ABS sibling discovery strictly isolates same plan when originator has 13 active bonds across 4 similar plans without dates on outstanding-bonds", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  const hydratedBatches = [];
+  const all13Outstanding = [
+    // Plan 1: 中泰-核信租赁1期 (2024)
+    { security_id: "262202.SH", sec_short_name: "核信1B", sec_full_name: "中泰-核信租赁1期资产支持专项计划优先B级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 8100, bond_matu: "960D" },
+    { security_id: "262203.SH", sec_short_name: "核信1次", sec_full_name: "中泰-核信租赁1期资产支持专项计划次级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 2864, bond_matu: "1507D" },
+    // Plan 2: 西部-核信租赁1期 (2025)
+    { security_id: "266009.SH", sec_short_name: "25核信A2", sec_full_name: "西部-核信租赁1期资产支持专项计划优先A2级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 17500, bond_matu: "675D" },
+    { security_id: "266010.SH", sec_short_name: "25核信B", sec_full_name: "西部-核信租赁1期资产支持专项计划优先B级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 7200, bond_matu: "766D" },
+    { security_id: "266011.SH", sec_short_name: "25核信次", sec_full_name: "西部-核信租赁1期资产支持专项计划次级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 3300, bond_matu: "1040D" },
+    // Plan 3: 西部-中泰-核信租赁1期 (2026-04) — 16/17 chars identical to target Plan 4!
+    { security_id: "268460.SH", sec_short_name: "26核信A1", sec_full_name: "西部-中泰-核信租赁1期资产支持专项计划优先A1级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 30000, bond_matu: "319D" },
+    { security_id: "268461.SH", sec_short_name: "26核信A2", sec_full_name: "西部-中泰-核信租赁1期资产支持专项计划优先A2级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 27000, bond_matu: "775D" },
+    { security_id: "268462.SH", sec_short_name: "26核信B", sec_full_name: "西部-中泰-核信租赁1期资产支持专项计划优先B级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 8000, bond_matu: "958D" },
+    { security_id: "268463.SH", sec_short_name: "26核信次", sec_full_name: "西部-中泰-核信租赁1期资产支持专项计划次级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 3800, bond_matu: "1140D" },
+    // Plan 4 (TARGET): 西部-中泰-核信租赁2期 (2026-12)
+    { security_id: "273622.SH", sec_short_name: "26HX2A1", sec_full_name: "西部-中泰-核信租赁2期资产支持专项计划优先A1级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 24300, bond_matu: "252D" },
+    { security_id: "273623.SH", sec_short_name: "26HX2A2", sec_full_name: "西部-中泰-核信租赁2期资产支持专项计划优先A2级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 32000, bond_matu: "711D" },
+    { security_id: "273624.SH", sec_short_name: "26HX2B", sec_full_name: "西部-中泰-核信租赁2期资产支持专项计划优先B级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 8200, bond_matu: "893D" },
+    { security_id: "273625.SH", sec_short_name: "26HX2次", sec_full_name: "西部-中泰-核信租赁2期资产支持专项计划次级资产支持证券", issuer_name: "陕西核信融资租赁有限公司", bond_typ: "ABS", new_size: 3400, bond_matu: "1075D" },
+  ];
+  const basicDetails = {
+    "273622.SH": { ...all13Outstanding[9], subscribe_date: "2026-12-14", matu_pay_date: "2027-08-26", bond_rating: "AAA" },
+    "273623.SH": { ...all13Outstanding[10], subscribe_date: "2026-12-14", matu_pay_date: "2028-11-27", bond_rating: "AAA" },
+    "273624.SH": { ...all13Outstanding[11], subscribe_date: "2026-12-14", matu_pay_date: "2029-05-28", bond_rating: "AA+" },
+    "273625.SH": { ...all13Outstanding[12], subscribe_date: "2026-12-14", matu_pay_date: "2029-11-26" },
+  };
+
+  globalThis.fetch = async (url, init) => {
+    const requestUrl = String(url);
+    const request = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = [];
+    if (requestUrl.includes("/bond/basic-info/info")) {
+      if (Array.isArray(request.securityIdList) && request.securityIdList.length) {
+        hydratedBatches.push([...request.securityIdList]);
+        data = request.securityIdList.map((code) => basicDetails[code]).filter(Boolean);
+      } else {
+        data = [basicDetails["273622.SH"]];
+      }
+    } else if (requestUrl.includes("/bond/primary/data")) {
+      data = { list: [] };
+    } else if (requestUrl.includes("/bond/basic-info/outstanding-bonds")) {
+      data = { list: all13Outstanding };
+    }
+    const encrypted = __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret);
+    return new Response(JSON.stringify({ data: encrypted }), { status: 200 });
+  };
+
+  try {
+    const res = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret },
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26HX2A1&scope=intake&stage=core&endDate=2026-12-11", {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(res.status, 200);
+    const payload = await res.json();
+    assert.equal(payload.ok, true);
+    assert.deepEqual(
+      payload.issueGroup.tranches.map((t) => t.shortName),
+      ["26HX2A1", "26HX2A2", "26HX2B", "26HX2次"],
+    );
+    assert.deepEqual(
+      payload.issueGroup.tranches.map((t) => t.trancheLevel),
+      ["优先A1级", "优先A2级", "优先B级", "次级"],
+    );
+    assert.equal(payload.issueGroup.totalScale, 6.79);
+    assert.equal(payload.issueGroup.tranches[1].expectedMaturityDate, "2028-11-27");
+    assert.equal(payload.issueGroup.tranches[1].debtRating, "AAA");
+    assert.equal(payload.issueGroup.tranches[2].expectedMaturityDate, "2029-05-28");
+    assert.equal(payload.issueGroup.tranches[3].expectedMaturityDate, "2029-11-26");
+    assert.deepEqual(hydratedBatches, [["273623.SH", "273624.SH", "273625.SH"]]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

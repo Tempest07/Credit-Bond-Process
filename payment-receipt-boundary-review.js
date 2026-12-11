@@ -1,4 +1,4 @@
-import { normalizePaymentReceiptPageGroups, recognizePaymentReceiptText, classifyPaymentReceiptPage, comparePaymentReceiptIdentity } from './payment-receipts.js?v=20261210v5541';
+import { normalizePaymentReceiptPageGroups, recognizePaymentReceiptText, classifyPaymentReceiptPage, comparePaymentReceiptIdentity } from './payment-receipts.js?v=20261211v5542';
 import { paymentReceiptCodeIdentity, paymentReceiptSourceCodes, samePaymentReceiptCode } from './payment-receipt-security.js';
 
 export const PAYMENT_RECEIPT_BOUNDARY_VERSION = 'joint-boundary-2';

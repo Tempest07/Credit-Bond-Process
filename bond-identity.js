@@ -103,6 +103,36 @@ function targetMatches(entry, target) {
   return /\d$/.test(base) && sameTrancheSeries(entry.shortName, base);
 }
 
+function absPlanIdentity(value = "") {
+  const digits = { "〇": "0", "零": "0", "一": "1", "二": "2", "两": "2", "三": "3", "四": "4", "五": "5", "六": "6", "七": "7", "八": "8", "九": "9" };
+  let text = String(value || "").normalize("NFKC").trim();
+  if (!text) return "";
+  text = text
+    .replace(/\s+/g, "")
+    .replace(/[（(]\s*(?:优先|次级|劣后|夹层)[^)）]*[)）]$/u, "")
+    .replace(/(?:优先[ABC]?\d*级?|优先级|次级|劣后级?|夹层级?)(?:资产支持(?:证券|票据))?$/u, "")
+    .replace(/(?:资产支持证券|资产支持票据)(?:优先[ABC]?\d*级?|优先级|次级|劣后级?|夹层级?)$/u, "资产支持证券")
+    .replace(/[〇零一二三四五六七八九两]{4}(?=年)/gu, (match) => [...match].map((ch) => digits[ch] ?? ch).join(""))
+    .replace(/第([一二三四五六七八九十百零两]+)(期|号|次)/gu, (_, raw, unit) => {
+      let total = 0;
+      let cur = 0;
+      for (const ch of raw) {
+        if (ch === "百") { total += (cur || 1) * 100; cur = 0; }
+        else if (ch === "十") { total += (cur || 1) * 10; cur = 0; }
+        else cur = Number(digits[ch] ?? 0);
+      }
+      return `第${total + cur}${unit}`;
+    })
+    .replace(/[（(][^()（）]{1,24}[)）]/gu, "")
+    .toUpperCase()
+    .replace(/[()（）\[\]{}"'`.,，。;；:：、\-_]/g, "")
+    .replace(/(20\d{2})年度/gu, "$1年")
+    .replace(/第(\d+)(期|号|次)/gu, "$1$2")
+    .replace(/资产支持专项计划资产支持(?:证券|票据)$/u, "资产支持专项计划")
+    .replace(/资产支持票据资产支持票据$/u, "资产支持票据");
+  return text;
+}
+
 export function validateIssueGroup(group, normalized = {}, query = {}) {
   if (!group?.tranches?.length) return null;
   // ABS plan/class membership is established by the dedicated plan matcher.
@@ -112,6 +142,10 @@ export function validateIssueGroup(group, normalized = {}, query = {}) {
   const anchors = group.tranches.filter(entry => targetMatches(entry, target)
     || (!normalized.securityId && queryNames.some(shortName => targetMatches(entry, { shortName }))));
   if (!anchors.length) return abs && !query.securityId && !query.shortName ? group : null;
+  const anchorAbsPlan = abs
+    ? (absPlanIdentity(normalized.absInfo?.planName || normalized.fullName || anchors[0]?.fullName)
+      || absPlanIdentity(anchors[0]?.planIdentity))
+    : "";
   let allowed = group.tranches.filter(entry => {
     // A name claiming to be the target may not carry a conflicting known code.
     if (bondName(entry.shortName) === bondName(target.shortName) && entry.securityId && target.securityId
@@ -121,6 +155,10 @@ export function validateIssueGroup(group, normalized = {}, query = {}) {
       || bondName(entry.shortName) === bondName(target.shortName);
     if (!compatibleIssuanceDates(entry.subscribeDate, normalized.subscribeDate, { sameSeries: sameSeriesWithTarget })) return false;
     if (!abs && entry.fullName && normalized.fullName && issueName(entry.fullName) !== issueName(normalized.fullName)) return false;
+    if (abs && anchorAbsPlan) {
+      const entryAbsPlan = absPlanIdentity(entry.fullName) || absPlanIdentity(entry.planIdentity);
+      if (entryAbsPlan && entryAbsPlan !== anchorAbsPlan) return false;
+    }
     if (anchors.includes(entry)) return true;
     if (queryNames.length > 1 && queryNames.some(shortName => sameBondIdentity(entry, { shortName }))) return true;
     return anchors.some(anchor => sameIssuance(entry, { ...normalized, ...anchor,
@@ -137,7 +175,7 @@ export function validateIssueGroup(group, normalized = {}, query = {}) {
     })));
   if (!anchors.some(anchor => allowed.includes(anchor))) return null;
   if (allowed.length === group.tranches.length) return group;
-  return allowed.length ? { ...group, tranches: allowed, issueName: allowed.map(entry => entry.shortName).filter(Boolean).join("/"), totalScale: null } : null;
+  return allowed.length ? { ...group, tranches: allowed, issueName: abs ? group.issueName : allowed.map(entry => entry.shortName).filter(Boolean).join("/"), totalScale: null } : null;
 }
 
 export function normalizeLookupPayload(payload = {}) {

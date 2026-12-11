@@ -118,3 +118,29 @@ test('explicit A/B letter tranches tolerate cross-source 1-2 day book/start date
     ['26华远陆港MTN004A'],
   );
 });
+
+test('validateIssueGroup rejects cross-plan ABS tranches even when planIdentity is mis-stamped', () => {
+  const stampedPlan = '西部中泰核信租赁2期资产支持专项计划';
+  const normalized = {
+    isAbs: true,
+    shortName: '26HX2A1',
+    securityId: '273622.SH',
+    fullName: '西部-中泰-核信租赁2期资产支持专项计划优先A1级资产支持证券',
+    issuerName: '陕西核信融资租赁有限公司',
+    absInfo: { planName: '西部-中泰-核信租赁2期资产支持专项计划' },
+  };
+  const group = {
+    instrumentType: 'ABS',
+    issueName: '西部-中泰-核信租赁2期资产支持专项计划',
+    tranches: [
+      { shortName: '26HX2A1', securityId: '273622.SH', fullName: '西部-中泰-核信租赁2期资产支持专项计划优先A1级资产支持证券', planIdentity: stampedPlan },
+      { shortName: '26HX2A2', securityId: '273623.SH', fullName: '西部-中泰-核信租赁2期资产支持专项计划优先A2级资产支持证券', planIdentity: stampedPlan },
+      { shortName: '26核信A1', securityId: '268460.SH', fullName: '西部-中泰-核信租赁1期资产支持专项计划优先A1级资产支持证券', planIdentity: stampedPlan },
+      { shortName: '25核信A2', securityId: '266009.SH', fullName: '西部-核信租赁1期资产支持专项计划优先A2级资产支持证券', planIdentity: stampedPlan },
+      { shortName: '核信1B', securityId: '262202.SH', fullName: '中泰-核信租赁1期资产支持专项计划优先B级资产支持证券', planIdentity: stampedPlan },
+    ],
+  };
+  const validated = validateIssueGroup(group, normalized, { shortName: '26HX2A1' });
+  assert.deepEqual(validated.tranches.map(t => t.shortName), ['26HX2A1', '26HX2A2']);
+  assert.equal(validated.issueName, '西部-中泰-核信租赁2期资产支持专项计划');
+});
