@@ -1,6 +1,6 @@
 // Shared by the API and browser: model output is untrusted until validated.
 import { paymentReceiptCodeIdentity as codeIdentity, samePaymentReceiptCode as sameCode,
-  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261211v5543';
+  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261211v5544';
 
 export const ISSUANCE_FIELDS = {
   securityCode: "债券代码", durationText: "期限", issueScale: "发行规模（亿元）",
@@ -336,7 +336,7 @@ export function validateSemanticResult(request, result) {
       }
     }
     if (outcome === "unknown" || (!noIssue && item.couponRate == null)) errors.push(`${prefix}尚无明确最终票息，不能确认中标结果。`);
-    if (!noIssue && !item.paymentDate) warnings.push(`${prefix}未识别出明确缴款日，不会自动补造日期。`);
+    if (!noIssue && !item.paymentDate) warnings.push(`${prefix}未识别出明确缴款日，应用后将按默认 T+1/交易所规则补齐，请复核。`);
     if (!noIssue && item.issueScale == null) warnings.push(`${prefix}未识别出实际发行规模，保留现有值，请核对。`);
     items.push(item);
   }

@@ -6,15 +6,14 @@ import {
   normalizeGuaranteeInfo,
   normalizeRatingAgency,
   parseUnderwriterNames,
-} from "./core.js?v=20261211v5543";
-import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261211v5543";
+} from "./core.js?v=20261211v5544";
+import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261211v5544";
 
 const PROJECT_STATUSES = new Set([
   "未投标",
   "已投标",
   "已投标结束",
   "部分中标",
-  "已中标",
   "未中标",
   "待缴款",
   "已缴款",
@@ -22,7 +21,7 @@ const PROJECT_STATUSES = new Set([
 ]);
 
 export const PROJECT_STATUS_OPTIONS = [...PROJECT_STATUSES];
-const RESULT_STATUSES = new Set(["部分中标", "已中标", "未中标", "待缴款", "已缴款"]);
+const RESULT_STATUSES = new Set(["部分中标", "未中标", "待缴款", "已缴款"]);
 const EXCHANGE_VENUES = new Set(["上交所", "深交所", "北交所"]);
 const RATE_EPSILON = 0.00001;
 const BID_ACTIONS = new Set(["投标", "改标", "参团+投标"]);
@@ -99,7 +98,9 @@ export function createProjectRecord(project, issuer, generated, input = {}) {
 
 export function normalizeProjectRecord(input = {}) {
   const migratedStatus = input.status === "待投标" ? "未投标"
-    : input.status === "已投标待结果" ? "已投标" : input.status;
+    : input.status === "已投标待结果" ? "已投标"
+    : input.status === "已中标" ? "待缴款"
+    : input.status;
   const status = PROJECT_STATUSES.has(migratedStatus) ? migratedStatus : "未投标";
   const afterTaxRevenue = numberOrNull(input.afterTaxRevenue);
   const ftpCost = numberOrNull(input.ftpCost);
@@ -139,7 +140,7 @@ export function normalizeProjectRecord(input = {}) {
       : [],
     finalBidSubmissionId: String(input.finalBidSubmissionId || "").trim(),
     resultAdvertisement: String(input.resultAdvertisement || "").trim(),
-    resultConfirmed: Boolean(input.resultConfirmed || ["部分中标", "已中标", "未中标", "待缴款", "已缴款"].includes(status)),
+    resultConfirmed: Boolean(input.resultConfirmed || RESULT_STATUSES.has(status)),
     comprehensivePricing: Boolean(input.comprehensivePricing),
     pricingUnit: ["万元", "亿元", "元"].includes(input.pricingUnit) ? input.pricingUnit : "万元",
     afterTaxRevenue,
@@ -174,6 +175,12 @@ export function normalizeProjectRecord(input = {}) {
       || hasUnsubmittedBidChanges(normalized)
     )) normalized.status = "已投标";
     if (normalized.status !== "已投标结束") normalized.finalBidSubmissionId = "";
+  }
+  if (input.status === "已中标") {
+    const winning = normalized.tranches.filter(isWinningTranche);
+    if (winning.length && winning.every((tranche) => tranche.paymentCompleted)) {
+      normalized.status = "已缴款";
+    }
   }
   return fillMissingDefaultPaymentDates(normalized);
 }
@@ -235,7 +242,7 @@ export function deriveProjectStatus(project, referenceDate = new Date()) {
   if (winningTranches.length && winningTranches.every((tranche) => tranche.paymentCompleted)) return "已缴款";
   if (winningTranches.some((tranche) => trancheNeedsPayment(tranche, date))) return "待缴款";
   if (winningTranches.length && notWonCount && winningTranches.length < tranches.length) return "部分中标";
-  if (winningTranches.length === tranches.length) return "已中标";
+  if (winningTranches.length === tranches.length) return "待缴款";
   if (notWonCount && notWonCount === tranches.length) return "未中标";
   return project.status === "已投标结束" ? "已投标结束" : "已投标";
 }
@@ -288,7 +295,7 @@ export function dashboardCounts(projects = [], now = new Date()) {
     bidding: projects.filter((project) => projectMatchesStatusFilter(project, "bidding")).length,
     bidFinal: projects.filter((project) => projectMatchesStatusFilter(project, "bidFinal")).length,
     resulted: projects.filter((project) => projectMatchesStatusFilter(project, "resulted")).length,
-    won: projects.filter((project) => ["部分中标", "已中标", "待缴款", "已缴款"].includes(project.status)).length,
+    won: projects.filter((project) => ["部分中标", "待缴款", "已缴款"].includes(project.status)).length,
     notWon: projects.filter((project) => project.status === "未中标").length,
     duePayment: duePaymentProjects.length,
     paymentToday: projects.filter((project) =>
@@ -310,7 +317,7 @@ function fillMissingDefaultPaymentDates(project) {
   if (!paymentDate) return project;
   let changed = false;
   const tranches = project.tranches.map((tranche) => {
-    if (!isWinningTranche(tranche) || tranche.paymentDate || tranche.paymentCompleted || tranche.paymentDateUnconfirmed) return tranche;
+    if (!isWinningTranche(tranche) || tranche.paymentDate || tranche.paymentCompleted) return tranche;
     changed = true;
     return { ...tranche, paymentDate };
   });
@@ -656,20 +663,13 @@ function applyParsedIssuanceResult(project, parsed, advertisement, referenceDate
       winningAmountWan: fullyReallocated ? 0 : tranche.winningAmountWan,
       revenueBp: fullyReallocated ? null : tranche.revenueBp,
       paymentDate: fullyReallocated ? "" : match.paymentDate || tranche.paymentDate,
-      paymentDateUnconfirmed: fullyReallocated
-        ? false
-        : match.paymentDate
-          ? false
-          : strict
-            ? !tranche.paymentDate
-            : Boolean(tranche.paymentDateUnconfirmed),
       startDate: fullyReallocated ? "" : match.startDate || tranche.startDate,
       prepaymentNumber: fullyReallocated ? "" : tranche.prepaymentNumber,
       prepaymentRecordedAt: fullyReallocated ? "" : tranche.prepaymentRecordedAt,
       paymentCompleted: fullyReallocated ? false : tranche.paymentCompleted,
       allocationNote,
     }), next);
-    if (!strict && !awarded.paymentDate && isWinningTranche(awarded)) {
+    if (!fullyReallocated && !awarded.paymentDate && isWinningTranche(awarded)) {
       awarded.paymentDate = inferDefaultPaymentDate(next, referenceDate);
     }
     return awarded;
@@ -968,7 +968,6 @@ function normalizeTranche(input = {}) {
     fullMarketMultiple: numberOrNull(input.fullMarketMultiple),
     marginalMultiple: numberOrNull(input.marginalMultiple),
     paymentDate: String(input.paymentDate || "").trim(),
-    ...(Boolean(input.paymentDateUnconfirmed) && !String(input.paymentDate || "").trim() ? { paymentDateUnconfirmed: true } : {}),
     prepaymentNumber,
     prepaymentRecordedAt: prepaymentNumber ? String(input.prepaymentRecordedAt || "").trim() : "",
     startDate: String(input.startDate || "").trim(),

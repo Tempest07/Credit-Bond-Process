@@ -104,7 +104,7 @@ test("valuation, result metadata, cutoff and regenerated field IDs do not reopen
 test("unsubmitted, terminated and resulted records cannot be marked final or reopened", () => {
   assert.ok(finalizeProjectBid(draft()).issues.length);
   const final = finalizeProjectBid(appendBidSubmission(draft()).project).project;
-  for (const status of ["未中标", "已中标", "待缴款", "已缴款", "已结束"]) {
+  for (const status of ["未中标", "待缴款", "已缴款", "已结束"]) {
     const project = normalizeProjectRecord({ ...final, status });
     assert.ok(finalizeProjectBid(project).issues.length);
     assert.ok(reopenProjectBid(project).issues.length);
@@ -145,7 +145,7 @@ test("both bid stages transition into existing award and payment outcomes", () =
 test("top counts and status filtering share the same four-stage membership", () => {
   const submitted = appendBidSubmission(draft()).project;
   const projects = [draft(), submitted, finalizeProjectBid(submitted).project,
-    ...["部分中标", "已中标", "未中标", "待缴款", "已缴款", "已结束"].map(status => normalizeProjectRecord({ ...draft(), status })),
+    ...["部分中标", "未中标", "待缴款", "已缴款", "已结束"].map(status => normalizeProjectRecord({ ...draft(), status })),
   ];
   const counts = dashboardCounts(projects);
   for (const filter of ["toBid", "bidding", "bidFinal", "resulted"]) {
@@ -153,7 +153,7 @@ test("top counts and status filtering share the same four-stage membership", () 
   }
   assert.equal(counts.bidding, 1);
   assert.equal(counts.bidFinal, 1);
-  assert.equal(counts.resulted, 5);
+  assert.equal(counts.resulted, 4);
   assert.equal(counts.awaitingResult, 2);
   assert.equal(projects.filter(p => projectMatchesStatusFilter(p, "待缴款")).length, 1);
 });

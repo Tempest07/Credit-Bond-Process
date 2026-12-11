@@ -32,7 +32,7 @@ test("project actions allow direct termination throughout bidding and withdrawal
   for (const [status, terminate, withdraw] of [
     ["未投标", true, false], ["已投标", true, true],
     ["已投标结束", true, false], ["已结束", false, true],
-    ...["部分中标", "已中标", "未中标", "待缴款", "已缴款"].map(status => [status, false, false]),
+    ...["部分中标", "未中标", "待缴款", "已缴款"].map(status => [status, false, false]),
   ]) {
     const h = harness({ status });
     h.context.updateProjectActionButtons({ status });
@@ -73,7 +73,7 @@ test("finalized multi-tranche project terminates and withdraws without losing bi
 test("result-confirmed and payment projects cannot be terminated or withdrawn by the action handler", () => {
   for (const project of [
     { status: "已投标结束", resultConfirmed: true },
-    ...["部分中标", "已中标", "未中标", "待缴款", "已缴款"].map(status => ({ status })),
+    ...["部分中标", "未中标", "待缴款", "已缴款"].map(status => ({ status })),
   ]) {
     const h = harness(project);
     h.context.updateProjectActionButtons(project);

@@ -1540,9 +1540,44 @@ test("sorts unsorted bid levels ascending when estimating winning awards and pre
       paymentDate: "",
     }],
   }, ad);
-  assert.equal(semanticApplied.tranches[0].paymentDate, "");
-  assert.equal(semanticApplied.tranches[0].paymentDateUnconfirmed, true);
-  assert.equal(normalizeProjectRecord(semanticApplied).tranches[0].paymentDate, "");
+  assert.equal(semanticApplied.tranches[0].paymentDate, "2026-06-12");
+  assert.equal(semanticApplied.tranches[0].paymentDateUnconfirmed, undefined);
+  assert.equal(deriveProjectStatus({ ...semanticApplied, resultConfirmed: true }), "待缴款");
+  assert.equal(trancheNeedsPayment(semanticApplied.tranches[0]), true);
+
+  const exchangeProject = normalizeProjectRecord({
+    ...baseProject,
+    venue: "上交所",
+    cutoffAt: "2026-06-11T19:00",
+  });
+  const exchangeApplied = applySemanticIssuanceResult(exchangeProject, {
+    canApply: true,
+    errors: [],
+    items: [{
+      trancheId: exchangeProject.tranches[0].id,
+      securityCode: "246890.SH",
+      issueScale: 10,
+      couponRate: 1.80,
+      marginalMultiple: 2,
+      paymentDate: "",
+    }],
+  }, ad);
+  assert.equal(exchangeApplied.tranches[0].paymentDate, "2026-06-15");
+  assert.equal(deriveProjectStatus({ ...exchangeApplied, resultConfirmed: true }), "待缴款");
+
+  const legacyWon = normalizeProjectRecord({
+    shortName: "26武创投MTN002(科创债)",
+    venue: "银行间",
+    cutoffAt: "2026-12-10T18:00",
+    status: "已中标",
+    resultConfirmed: true,
+    tranches: [{ shortName: "26武创投MTN002(科创债)", resultStatus: "中标", winningAmountWan: 17000, paymentDate: "", paymentDateUnconfirmed: true }],
+  });
+  assert.equal(legacyWon.status, "待缴款");
+  assert.equal(legacyWon.tranches[0].paymentDate, "2026-12-11");
+  assert.equal(legacyWon.tranches[0].paymentDateUnconfirmed, undefined);
+  assert.equal(trancheNeedsPayment(legacyWon.tranches[0]), true);
+  assert.equal(deriveProjectStatus(legacyWon), "待缴款");
 
   const confirmed = applyIssuanceAdvertisement(semanticApplied, `${ad}，缴款日：6月15日`, new Date("2026-06-11T18:30:00+08:00"));
   assert.equal(confirmed.tranches[0].paymentDate, "2026-06-15");

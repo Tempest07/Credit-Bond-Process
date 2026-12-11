@@ -489,7 +489,7 @@ function paymentReceiptExpectedForTranche(project = {}, tranche = {}) {
   const won = tranche.resultStatus === "中标"
     || positiveFiniteNumber(tranche.winningAmountWan)
     || tranche.outsourcedBids?.some((bid) => positiveFiniteNumber(bid?.winningAmountWan));
-  const projectWon = ["部分中标", "已中标", "待缴款", "已缴款"].includes(String(project.status || ""));
+  const projectWon = ["部分中标", "待缴款", "已缴款"].includes(String(project.status || ""));
   return Boolean(tranche.paymentCompleted || won || (projectWon && tranche.resultStatus !== "未中标"));
 }
 

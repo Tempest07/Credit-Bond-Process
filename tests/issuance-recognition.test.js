@@ -255,11 +255,11 @@ test("strict application uses IDs and preserves unrecognized tranches and the or
   assert.throws(() => applySemanticIssuanceResult(before, stale, text));
 });
 
-test("semantic results do not invent a payment date for winning projects", () => {
+test("semantic results fill the default T+1/exchange payment date when winning notices omit one", () => {
   const parsed = result(); parsed.items[0].paymentDate = "";
   const applied = applySemanticIssuanceResult(project(), parsed, text);
   assert.equal(applied.tranches[0].winningAmountWan, 5000);
-  assert.equal(applied.tranches[0].paymentDate, "");
+  assert.equal(applied.tranches[0].paymentDate, "2026-09-03");
 });
 
 test("cancellation and rollback clear issuance data only for the affected tranche", () => {
