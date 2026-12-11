@@ -14,7 +14,11 @@ export function findOpinionFieldRanges(text, field = {}) {
   } else if (field.kind === 'scale') {
     capture(/(?:预计)?发行规模(?:合计)?\s*(【待补充发行规模】|\d[\d,.]*\s*(?:亿|万)?元)/gu);
   } else if (field.kind === 'amount') {
-    capture(/(?:申请投资金额(?:合计)?不超过|建议投资金额(?:合计)?不超过|拟申请投标[^。\n]*?金额不超过|拟建议投标[^。\n]*?金额不超过)\s*(【待补充(?:投资|申请)金额】|\d[\d,.]*\s*(?:亿|万)?元)/gu);
+    capture(/(?:申请投资金额(?:合计)?不超过|建议投资金额(?:合计)?不超过)\s*(【待补充(?:投资|申请|建议)金额】|\d[\d,.]*\s*(?:亿|万)?元)/gu);
+    for (const clause of text.matchAll(/(?:拟申请投标|拟建议投标)([^。\n]+)/gu)) {
+      const offset = clause.index + clause[0].length - clause[1].length;
+      capture(/(?:金额|合计)不超过\s*(【待补充(?:投资|申请|建议)金额】|\d[\d,.]*\s*(?:亿|万)?元)/gu, clause[1], offset);
+    }
   } else if (field.kind === 'creditRatio') {
     // Identical percentages in issuance, ratings or recommendations are not credit terms.
     for (const clause of text.matchAll(/授信方面[，,:：]\s*([^。\n]+)/gu)) {

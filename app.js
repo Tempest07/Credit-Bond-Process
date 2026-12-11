@@ -1,24 +1,24 @@
-import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261211v5542';
-import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261211v5542';
-import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261211v5542';
-import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261211v5542';
-import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261211v5542';
-import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261211v5542';
-import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261211v5542';
-import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261211v5542';
-import { normalizeLookupPayload } from './bond-identity.js?v=20261211v5542';
-import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261211v5542';
-import { createProjectTargetNotes } from './project-target-note.js?v=20261211v5542';
-import { createProjectOfrActions } from './project-ofr-ui.js?v=20261211v5542';
-import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261211v5542';
-import { projectIntakeCutoff } from './project-intake-ai.js?v=20261211v5542';
-import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261211v5542';
-import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261211v5542';
-import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261211v5542';
-import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261211v5542';
-import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261211v5542';
-import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261211v5542';
-import { initDataSourceControl } from './data-source-control.js?v=20261211v5542';
+import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261211v5543';
+import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261211v5543';
+import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261211v5543';
+import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261211v5543';
+import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261211v5543';
+import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261211v5543';
+import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261211v5543';
+import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261211v5543';
+import { normalizeLookupPayload } from './bond-identity.js?v=20261211v5543';
+import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261211v5543';
+import { createProjectTargetNotes } from './project-target-note.js?v=20261211v5543';
+import { createProjectOfrActions } from './project-ofr-ui.js?v=20261211v5543';
+import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261211v5543';
+import { projectIntakeCutoff } from './project-intake-ai.js?v=20261211v5543';
+import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261211v5543';
+import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261211v5543';
+import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261211v5543';
+import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261211v5543';
+import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261211v5543';
+import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261211v5543';
+import { initDataSourceControl } from './data-source-control.js?v=20261211v5543';
 import {
   ABS_CREDIT_CODE,
   ABS_CREDIT_SCOPE_PROJECT,
@@ -38,6 +38,7 @@ import {
   expandCombinedShortNames,
   findIssuer,
   findIssuerByIdentity,
+  floorAbsInvestmentAmount,
   floorInvestmentAmount,
   matchProjectIssuer,
   formatNumber,
@@ -61,7 +62,7 @@ import {
   linkAbsCreditApprovalToProject,
   upsertAbsCreditApproval,
   upsertIssuer,
-} from "./core.js?v=20261211v5542";
+} from "./core.js?v=20261211v5543";
 import {
   FTP_TENORS,
   PROJECT_STATUS_OPTIONS,
@@ -91,15 +92,15 @@ import {
   trancheNeedsPayment,
   updateProjectCutoff,
   upsertProject,
-} from "./lifecycle.js?v=20261211v5542";
-import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261211v5542";
-import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261211v5542";
+} from "./lifecycle.js?v=20261211v5543";
+import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261211v5543";
+import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261211v5543";
 import {
   deriveIssuerAlias,
   extractIssuerLegalName,
   parseCreditText,
   parseHistoryText,
-} from "./history-parser.js?v=20261211v5542";
+} from "./history-parser.js?v=20261211v5543";
 import {
   buildProtocolTransferLedgerRows,
   excelDateSerialFromLocalDate,
@@ -116,23 +117,23 @@ import {
   removeProtocolTransfer,
   setProtocolTransferStep,
   upsertProtocolTransfer,
-} from "./protocol-transfer.js?v=20261211v5542";
+} from "./protocol-transfer.js?v=20261211v5543";
 import {
   BUILTIN_PROTOCOL_TRANSFER_TEMPLATES,
   matchProtocolTransferTemplate,
   protocolTransferTemplateById,
-} from "./protocol-transfer-templates.js?v=20261211v5542";
+} from "./protocol-transfer-templates.js?v=20261211v5543";
 import {
   extractProtocolTransferTemplateMetadata,
   patchProtocolTransferDocumentXml,
   protocolTransferApplicationFilename,
   validateProtocolTransferApplication,
-} from "./protocol-transfer-docx.js?v=20261211v5542";
+} from "./protocol-transfer-docx.js?v=20261211v5543";
 import {
   buildUnifiedReminders,
   markDailyMailSent,
   normalizeReminderState,
-} from "./reminders.js?v=20261211v5542";
+} from "./reminders.js?v=20261211v5543";
 import {
   applySecondaryPendingDraftRows,
   applyCodeMappingText,
@@ -160,11 +161,11 @@ import {
   upsertInventoryPositions,
   upsertSecondaryOrders,
   upsertSecondaryTrades,
-} from "./secondary-inventory.js?v=20261211v5542";
+} from "./secondary-inventory.js?v=20261211v5543";
 import {
   TRADE_RECORD_COLUMNS,
   TRADE_RECORD_FORMULA_COLUMNS,
-} from "./trade-record-converter.js?v=20261211v5542";
+} from "./trade-record-converter.js?v=20261211v5543";
 import {
   cloneTradeRecordDraftRows,
   createTradeRecordDraftRows,
@@ -175,16 +176,16 @@ import {
   tradeRecordDmRequestRows,
   updateTradeRecordDraftCell,
   validateTradeRecordDraftRows,
-} from "./trade-record-grid.js?v=20261211v5542";
+} from "./trade-record-grid.js?v=20261211v5543";
 import {
   applyTradeRecordRowsToState,
   buildTradeRecordRows,
   buildTradeRecordTableText,
-} from "./trade-record-ledger.js?v=20261211v5542";
-import { initializeDatePickers } from "./date-picker.js?v=20261211v5542";
-import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261211v5542";
-import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261211v5542";
-import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261211v5542";
+} from "./trade-record-ledger.js?v=20261211v5543";
+import { initializeDatePickers } from "./date-picker.js?v=20261211v5543";
+import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261211v5543";
+import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261211v5543";
+import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261211v5543";
 import {
   PROJECT_SCREENSHOT_BRANCHES,
   cleanProjectScreenshotBondFullName,
@@ -193,35 +194,35 @@ import {
   mergeProjectScreenshotOcrPasses,
   parseProjectScreenshotOcrText,
   selectReliableProjectScreenshotSuggestion,
-} from "./project-screenshot-ocr.js?v=20261211v5542";
+} from "./project-screenshot-ocr.js?v=20261211v5543";
 import {
   buildProjectScreenshotAnalysisTiles,
   detectProjectScreenshotKeyColumns,
   projectScreenshotLineCoverageMatches,
-} from "./project-screenshot-layout.js?v=20261211v5542";
+} from "./project-screenshot-layout.js?v=20261211v5543";
 import {
   inspectProjectScreenshotImageHeader,
   projectScreenshotCompositeBackground,
   projectScreenshotResizeDimensions,
   projectScreenshotResizeRetainsReadableWidth,
-} from "./project-screenshot-image.js?v=20261211v5542";
+} from "./project-screenshot-image.js?v=20261211v5543";
 import {
   applyPaymentReceiptArchiveMutation,
   applyPaymentReceiptCoverageMutation,
   buildPaymentReceiptOriginalFileTree,
   buildPaymentReceiptCoverage,
   normalizePaymentReceiptPageGroups,
-} from "./payment-receipts.js?v=20261211v5542";
+} from "./payment-receipts.js?v=20261211v5543";
 import {
   buildIssuerSearchIndex,
   searchIssuerIndex,
-} from "./issuer-search.js?v=20261211v5542";
+} from "./issuer-search.js?v=20261211v5543";
 import {
   formatStateChangeSummary,
   statePayloadEquals,
-} from "./state-history.js?v=20261211v5542";
-import { initializeBondList } from "./bond-list-editor.js?v=20261211v5542";
-import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261211v5542";
+} from "./state-history.js?v=20261211v5543";
+import { initializeBondList } from "./bond-list-editor.js?v=20261211v5543";
+import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261211v5543";
 
 const LOCAL_BETA = readLocalBetaPolicy(location.hostname, window.__BOND_LOCAL_BETA__);
 const LOCAL_KEY = "credit-bond-process-state-v1";
@@ -6497,7 +6498,10 @@ function applyDmLookupEnrichmentToCurrentProject(payload) {
     if (absEnhancerChanged) {
       for (const field of ["creditEnhancementParty", "creditEnhancementType"]) {
         const input = $(`[data-abs-field="${field}"]`);
-        if (input && input !== activeEl) input.value = project.absInfo?.[field] ?? "";
+        const val = project.absInfo?.[field] ?? "";
+        if (input && input !== activeEl) {
+          input.value = field === "creditEnhancementType" && val === "差额支付承诺人" ? "" : val;
+        }
       }
       if (typeof renderAbsCreditApprovalOptions === "function") renderAbsCreditApprovalOptions();
       if (typeof syncAbsCreditSnapshotInputs === "function") syncAbsCreditSnapshotInputs();
@@ -7043,6 +7047,8 @@ function buildAbsProjectSourceText(projectValue) {
       Number.isFinite(numberOrNull(tranche.inquiryLow)) && Number.isFinite(numberOrNull(tranche.inquiryHigh))
         ? `利率区间${formatNumber(tranche.inquiryLow)}-${formatNumber(tranche.inquiryHigh)}`
         : "",
+      Number.isFinite(numberOrNull(tranche.applicationAmount)) ? `申请${formatNumber(tranche.applicationAmount)}亿` : "",
+      Number.isFinite(numberOrNull(tranche.recommendedAmount)) ? `建议${formatNumber(tranche.recommendedAmount)}亿` : "",
       tranche.selected ? "本次投资" : "",
     ].filter(Boolean);
     return `分档：${facts.join(" ")}`;
@@ -7052,7 +7058,7 @@ function buildAbsProjectSourceText(projectValue) {
     `专项计划：${absInfo.planName || projectValue.fullName || "专项计划/产品名称待补"}`,
     `发行规模：${Number.isFinite(numberOrNull(absInfo.totalScale ?? projectValue.issueScale)) ? `${formatNumber(absInfo.totalScale ?? projectValue.issueScale)}亿` : "待补"} ${projectValue.venue || "发行场所待补"} ${projectValue.leadUnderwriter || "牵头主承待补"}`,
     `基础资产：${absInfo.underlyingAsset || "待补"}`,
-    `增信支持：${absInfo.creditEnhancementType || "类型待补"} ${absInfo.creditEnhancementParty || "主体待补"}`,
+    `增信支持：${absInfo.creditEnhancementType || "差额支付承诺人"} ${absInfo.creditEnhancementParty || "主体待补"}`,
     absInfo.creditApprovalText ? `授信方面：${absInfo.creditApprovalText}` : "",
     ...tranches,
   ].filter(Boolean).join("\n");
@@ -7712,6 +7718,8 @@ function normalizeProjectAbsTranche(input = {}, options = {}) {
     debtRatingAgency: String(input.debtRatingAgency || "").trim(),
     inquiryLow: numberOrNull(input.inquiryLow),
     inquiryHigh: numberOrNull(input.inquiryHigh),
+    applicationAmount: numberOrNull(input.applicationAmount),
+    recommendedAmount: numberOrNull(input.recommendedAmount),
     selected: Boolean(input.selected),
   };
 }
@@ -7766,7 +7774,8 @@ function fillAbsFields() {
   renderAbsCreditApprovalOptions();
   $$("[data-abs-field]").forEach((input) => {
     const field = input.dataset.absField;
-    input.value = absInfo[field] ?? "";
+    const val = absInfo[field] ?? "";
+    input.value = field === "creditEnhancementType" && val === "差额支付承诺人" ? "" : val;
   });
   renderAbsTrancheFields();
   syncAbsCreditSnapshotReadOnly();
@@ -7777,6 +7786,11 @@ function updateAbsInfoFromInputs(changedInput = null) {
   const changedField = changedInput?.dataset?.absField || "";
   $$("[data-abs-field]").forEach((input) => {
     const field = input.dataset.absField;
+    if (field === "creditEnhancementType") {
+      const nextValue = input.value.trim();
+      if (changedField === "creditEnhancementType" || nextValue) absInfo[field] = nextValue;
+      return;
+    }
     absInfo[field] = input.type === "number" ? numberOrNull(input.value) : input.value.trim();
   });
   if (changedField === "totalScale") {
@@ -7991,6 +8005,8 @@ function fillParsedAbsCreditFields(prefix) {
   const rawText = $(`#${prefix}RawText`)?.value.trim() || "";
   const parsed = parseCreditText(rawText);
   if (/储架批/.test(rawText)) $(`#${prefix}ScopeType`).value = ABS_CREDIT_SCOPE_SHELF;
+  const amountInput = $(`#${prefix}ApprovedAmount`);
+  const existingAmount = numberOrNull(amountInput?.value);
   const fields = {
     [`${prefix}ApprovalLevel`]: parsed.approvalLevel,
     [`${prefix}ApprovedAmount`]: parsed.approvedAmount,
@@ -8001,6 +8017,11 @@ function fillParsedAbsCreditFields(prefix) {
     const input = $(`#${id}`);
     if (input && value !== null && value !== undefined && !input.value) input.value = value;
   });
+  if (Number.isFinite(existingAmount) && Number.isFinite(parsed.approvedAmount)
+    && Math.abs(existingAmount - parsed.approvedAmount) > 0.0001
+    && typeof showToast === "function") {
+    showToast(`批复金额（${formatNumber(existingAmount)}亿）与授信表述（${formatNumber(parsed.approvedAmount)}亿）不一致，请核对。`);
+  }
 }
 
 function readQuickAbsEnhancer() {
@@ -8096,7 +8117,37 @@ function syncAbsCreditSnapshotReadOnly() {
   });
 }
 
+function absTrancheDefaultCapPlaceholder(tranche, absInfo = {}) {
+  const ratio = numberOrNull(absInfo.approvalRatio) ?? 20;
+  const approvalAmount = numberOrNull(absInfo.approvalAmount);
+  const scale = numberOrNull(tranche?.scale);
+  const scaleCap = Number.isFinite(scale) && Number.isFinite(ratio)
+    ? floorAbsInvestmentAmount(scale * ratio / 100)
+    : null;
+  const defaultCap = Number.isFinite(scaleCap) && Number.isFinite(approvalAmount)
+    ? floorAbsInvestmentAmount(Math.min(approvalAmount, scaleCap))
+    : (scaleCap ?? floorAbsInvestmentAmount(approvalAmount));
+  return Number.isFinite(defaultCap) ? `默认 ${formatNumber(defaultCap)}` : "按比例自动";
+}
+
+function syncAbsTrancheAmountPlaceholders() {
+  const rows = $("#absTrancheRows");
+  if (!rows) return;
+  const absInfo = ensureAbsInfo(project);
+  rows.querySelectorAll("[data-abs-tranche-index]").forEach((card) => {
+    const index = Number(card.dataset.absTrancheIndex);
+    const tranche = absInfo.tranches?.[index];
+    if (!tranche) return;
+    const placeholder = absTrancheDefaultCapPlaceholder(tranche, absInfo);
+    const appInput = card.querySelector('[data-abs-tranche-field="applicationAmount"]');
+    const recInput = card.querySelector('[data-abs-tranche-field="recommendedAmount"]');
+    if (appInput) appInput.placeholder = placeholder;
+    if (recInput) recInput.placeholder = placeholder;
+  });
+}
+
 function renderAbsTrancheSelectionSummary() {
+  syncAbsTrancheAmountPlaceholders();
   const summaryEl = $("#absTrancheSelectionSummary");
   if (!summaryEl) return;
   const absInfo = ensureAbsInfo(project);
@@ -8114,9 +8165,34 @@ function renderAbsTrancheSelectionSummary() {
   if (Number.isFinite(selectedScale)) {
     parts.push(`合计 ${formatNumber(selectedScale)} 亿`);
     if (Number.isFinite(approvalRatio) && approvalRatio > 0) {
-      const rawCap = selectedScale * approvalRatio / 100;
-      const cap = typeof floorInvestmentAmount === "function" ? floorInvestmentAmount(rawCap) : round(rawCap, 4);
-      parts.push(`按 ${formatNumber(approvalRatio)}% 上限 ${formatNumber(cap)} 亿`);
+      if (selected.length > 1) {
+        const perTrancheCaps = selected.map((tranche, index) => {
+          const scale = numberOrNull(tranche.scale);
+          const cap = Number.isFinite(scale)
+            ? (typeof floorAbsInvestmentAmount === "function" ? floorAbsInvestmentAmount(scale * approvalRatio / 100) : round(scale * approvalRatio / 100, 4))
+            : null;
+          return {
+            label: tranche.className || tranche.shortName || `分档${index + 1}`,
+            cap,
+          };
+        }).filter((item) => Number.isFinite(item.cap));
+        if (perTrancheCaps.length) {
+          const sumCap = round(perTrancheCaps.reduce((sum, item) => sum + item.cap, 0), 4);
+          const approvalAmount = numberOrNull(absInfo.approvalAmount);
+          const flooredApproval = Number.isFinite(approvalAmount)
+            ? (typeof floorAbsInvestmentAmount === "function" ? floorAbsInvestmentAmount(approvalAmount) : round(approvalAmount, 4))
+            : null;
+          const detail = perTrancheCaps.map((item) => `${item.label} ${formatNumber(item.cap)}`).join(" / ");
+          const totalNote = Number.isFinite(flooredApproval) && sumCap > flooredApproval + 1e-9
+            ? `（合计 ${formatNumber(sumCap)} 亿，受批复上限 ${formatNumber(flooredApproval)} 亿）`
+            : `（合计 ${formatNumber(sumCap)} 亿）`;
+          parts.push(`按 ${formatNumber(approvalRatio)}% 分档上限 ${detail} 亿${totalNote}`);
+        }
+      } else {
+        const rawCap = selectedScale * approvalRatio / 100;
+        const cap = typeof floorAbsInvestmentAmount === "function" ? floorAbsInvestmentAmount(rawCap) : round(rawCap, 4);
+        parts.push(`按 ${formatNumber(approvalRatio)}% 上限 ${formatNumber(cap)} 亿`);
+      }
     }
   }
   const warnings = [];
@@ -8148,6 +8224,7 @@ function renderAbsTrancheFields() {
   rows.innerHTML = absInfo.tranches.length
     ? absInfo.tranches.map((tranche, index) => {
       const subordinate = typeof isSubordinateAbsTranche === "function" && isSubordinateAbsTranche(tranche);
+      const capPlaceholder = absTrancheDefaultCapPlaceholder(tranche, absInfo);
       return `
       <div class="abs-tranche-row ${tranche.selected ? "is-selected" : ""} ${subordinate ? "is-subordinate" : ""}" data-abs-tranche-index="${index}">
         <div class="abs-tranche-row-head">
@@ -8175,6 +8252,8 @@ function renderAbsTrancheFields() {
           <label class="abs-tranche-field">评级机构<input data-abs-tranche-field="debtRatingAgency" value="${escapeAttribute(tranche.debtRatingAgency)}"></label>
           <label class="abs-tranche-field">利率下限（%）<input data-abs-tranche-field="inquiryLow" type="number" step="0.0001" value="${escapeAttribute(tranche.inquiryLow ?? "")}"></label>
           <label class="abs-tranche-field">利率上限（%）<input data-abs-tranche-field="inquiryHigh" type="number" step="0.0001" value="${escapeAttribute(tranche.inquiryHigh ?? "")}"></label>
+          <label class="abs-tranche-field">申请金额（亿元）<input data-abs-tranche-field="applicationAmount" type="number" step="0.0001" value="${escapeAttribute(tranche.applicationAmount ?? "")}" placeholder="${escapeAttribute(capPlaceholder)}"></label>
+          <label class="abs-tranche-field">建议金额（亿元）<input data-abs-tranche-field="recommendedAmount" type="number" step="0.0001" value="${escapeAttribute(tranche.recommendedAmount ?? "")}" placeholder="${escapeAttribute(capPlaceholder)}"></label>
         </div>
       </div>
     `;
@@ -8758,15 +8837,17 @@ function renderWarnings(warnings) {
 
 function renderRuleTrace(generated, issuer) {
   const suggestion = generated.suggestion;
+  const absTrancheItems = suggestion.trancheSuggestions || [];
+  const absMulti = absTrancheItems.length > 1;
   const items = isAbsProject(project)
     ? [
         { label: `类型：${project.instrumentType || "ABS"}` },
         { label: project.absInfo?.planName ? `产品：${project.absInfo.planName}` : "专项计划待补", field: { kind: 'issuer' } },
-        ...(suggestion.trancheSuggestions || []).map((item) => ({
-          label: `${item.className || item.shortName || item.durationText}：${Number.isFinite(item.suggestedRatio) ? `${formatNumber(item.suggestedRatio)}%` : "比例待补"}`,
+        ...absTrancheItems.map((item) => ({
+          label: `${item.className || item.shortName || item.durationText}：${Number.isFinite(item.suggestedRatio) ? `${formatNumber(item.suggestedRatio)}%` : "比例待补"}${absMulti && Number.isFinite(numberOrNull(item.applicationAmount)) ? ` / ${formatNumber(item.applicationAmount)}亿` : ""}`,
           field: { kind: 'literal', value: item.className || item.shortName || item.durationText },
         })),
-        { label: Number.isFinite(suggestion.investmentAmount) ? `申请金额：${formatNumber(suggestion.investmentAmount)}亿元` : "申请金额待补", field: { kind: 'amount' } },
+        { label: Number.isFinite(suggestion.investmentAmount) ? `${absMulti ? "合计申请" : "申请金额"}：${formatNumber(suggestion.investmentAmount)}亿元` : "申请金额待补", field: { kind: 'amount' } },
         { label: generated.approver, field: { kind: 'approver' } },
       ]
     : [
@@ -14451,7 +14532,7 @@ function formatDmNormalizedFieldValue(key, value) {
       value.planName,
       Number.isFinite(numberOrNull(value.totalScale)) ? `规模${formatNumber(value.totalScale)}亿` : "",
       value.underlyingAsset ? `基础资产：${value.underlyingAsset}` : "",
-      value.creditEnhancementParty ? `${value.creditEnhancementType || "增信"}：${value.creditEnhancementParty}` : "",
+      value.creditEnhancementParty ? `${value.creditEnhancementType || "差额支付承诺人"}：${value.creditEnhancementParty}` : "",
     ].filter(Boolean);
     return facts.join(" · ") || JSON.stringify(value);
   }

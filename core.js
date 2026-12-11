@@ -1,4 +1,4 @@
-import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261211v5542";
+import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261211v5543";
 
 export const DEFAULT_STATE = {
   version: 5,
@@ -565,6 +565,8 @@ function normalizeAbsTranche(input = {}) {
     debtRatingAgency: normalizeRatingAgency(input.debtRatingAgency),
     inquiryLow: numberOrNull(input.inquiryLow),
     inquiryHigh: numberOrNull(input.inquiryHigh),
+    applicationAmount: numberOrNull(input.applicationAmount),
+    recommendedAmount: numberOrNull(input.recommendedAmount),
     selected: Boolean(input.selected),
   };
 }
@@ -1155,6 +1157,14 @@ export function floorInvestmentAmount(value) {
   return Math.floor(lots + Number.EPSILON * Math.max(1, Math.abs(lots)) * 2) / 10;
 }
 
+// ABS investment amounts are floored to 100万元 (0.01亿元).
+// Correct only machine-precision noise at exact 0.01亿元 boundaries before flooring.
+export function floorAbsInvestmentAmount(value) {
+  if (!Number.isFinite(value)) return null;
+  const lots = value * 100;
+  return Math.floor(lots + Number.EPSILON * Math.max(1, Math.abs(lots)) * 4) / 100;
+}
+
 export function determineApprover(hiddenRating, investmentAmount, isRealEstate) {
   if (isRealEstate) return "本笔为房地产债业务，由林总终批。";
   if (!Number.isFinite(investmentAmount)) return "【待确认终批层级】";
@@ -1323,27 +1333,89 @@ function calculateAbsSuggestion(project, issuer) {
   const investable = selected.length ? selected : tranches.filter(isInvestableAbsTranche);
   const ratio = numberOrNull(abs.approvalRatio) ?? 20;
   const approvalAmount = numberOrNull(abs.approvalAmount);
+  const flooredApprovalAmount = Number.isFinite(approvalAmount) ? floorAbsInvestmentAmount(approvalAmount) : null;
   const selectedScale = sumNumbers(investable.map((tranche) => tranche.scale));
-  const calculatedAmount = Number.isFinite(selectedScale) && Number.isFinite(ratio)
-    ? floorInvestmentAmount(selectedScale * ratio / 100)
-    : null;
-  const applicationAmount = floorInvestmentAmount(numberOrNull(abs.applicationAmount)
-    ?? approvalAmount
-    ?? calculatedAmount);
-  const recommendedAmount = floorInvestmentAmount(numberOrNull(abs.recommendedAmount)
-    ?? applicationAmount);
+  const multiSelected = investable.length > 1;
+  const explicitApplicationAmount = numberOrNull(abs.applicationAmount);
+  const explicitRecommendedAmount = numberOrNull(abs.recommendedAmount);
   const trancheSuggestions = investable.length
-    ? investable.map((tranche, index) => ({
-        index,
-        durationText: tranche.expectedTerm || tranche.expectedMaturityDate || tranche.className || `分档${index + 1}`,
-        suggestedRatio: ratio,
-        className: tranche.className,
-        shortName: tranche.shortName,
-        investmentAmount: Number.isFinite(numberOrNull(tranche.scale)) && Number.isFinite(ratio)
-          ? floorInvestmentAmount(numberOrNull(tranche.scale) * ratio / 100)
-          : null,
-      }))
+    ? investable.map((tranche, index) => {
+        const scale = numberOrNull(tranche.scale);
+        const scaleCap = Number.isFinite(scale) && Number.isFinite(ratio)
+          ? floorAbsInvestmentAmount(scale * ratio / 100)
+          : null;
+        const trancheAutoCap = Number.isFinite(flooredApprovalAmount) && Number.isFinite(scaleCap)
+          ? Math.min(flooredApprovalAmount, scaleCap)
+          : (scaleCap ?? flooredApprovalAmount);
+        const explicitTrancheApp = numberOrNull(tranche.applicationAmount);
+        const explicitTrancheRec = numberOrNull(tranche.recommendedAmount);
+        const trancheApp = floorAbsInvestmentAmount(
+          explicitTrancheApp ?? (multiSelected ? null : explicitApplicationAmount) ?? trancheAutoCap,
+        );
+        const trancheRec = floorAbsInvestmentAmount(
+          explicitTrancheRec ?? (multiSelected ? null : explicitRecommendedAmount) ?? trancheApp,
+        );
+        return {
+          index,
+          durationText: tranche.expectedTerm || tranche.expectedMaturityDate || tranche.className || `分档${index + 1}`,
+          suggestedRatio: ratio,
+          className: absTrancheDisplayClassName(tranche, index),
+          shortName: tranche.shortName,
+          scaleCap,
+          investmentAmount: scaleCap,
+          applicationAmount: trancheApp,
+          recommendedAmount: trancheRec,
+          hasExplicitApplicationAmount: Number.isFinite(explicitTrancheApp),
+          hasExplicitRecommendedAmount: Number.isFinite(explicitTrancheRec),
+        };
+      })
     : [{ index: 0, durationText: abs.selectedClass || "优先级", suggestedRatio: ratio }];
+
+  const allScaleCaps = investable.length > 0 && trancheSuggestions.every((item) => Number.isFinite(item.scaleCap));
+  const calculatedAmount = allScaleCaps
+    ? round(trancheSuggestions.reduce((sum, item) => sum + item.scaleCap, 0), 4)
+    : (Number.isFinite(selectedScale) && Number.isFinite(ratio)
+        ? floorAbsInvestmentAmount(selectedScale * ratio / 100)
+        : null);
+  const hasAnyExplicitTrancheApp = investable.length > 0 && trancheSuggestions.some((item) => item.hasExplicitApplicationAmount);
+  const hasAnyExplicitTrancheRec = investable.length > 0 && trancheSuggestions.some((item) => item.hasExplicitRecommendedAmount);
+  const trancheAppSum = investable.length > 0 && trancheSuggestions.every((item) => Number.isFinite(item.applicationAmount))
+    ? round(trancheSuggestions.reduce((sum, item) => sum + item.applicationAmount, 0), 4)
+    : null;
+  const trancheRecSum = investable.length > 0 && trancheSuggestions.every((item) => Number.isFinite(item.recommendedAmount))
+    ? round(trancheSuggestions.reduce((sum, item) => sum + item.recommendedAmount, 0), 4)
+    : null;
+
+  let applicationAmount;
+  if (!investable.length) {
+    applicationAmount = floorAbsInvestmentAmount(explicitApplicationAmount ?? flooredApprovalAmount);
+  } else if (!multiSelected) {
+    applicationAmount = trancheSuggestions[0].applicationAmount;
+  } else if (hasAnyExplicitTrancheApp) {
+    applicationAmount = floorAbsInvestmentAmount(trancheAppSum ?? explicitApplicationAmount);
+  } else if (Number.isFinite(explicitApplicationAmount)) {
+    applicationAmount = floorAbsInvestmentAmount(explicitApplicationAmount);
+  } else {
+    applicationAmount = Number.isFinite(flooredApprovalAmount) && Number.isFinite(trancheAppSum)
+      ? floorAbsInvestmentAmount(Math.min(flooredApprovalAmount, trancheAppSum))
+      : floorAbsInvestmentAmount(flooredApprovalAmount ?? trancheAppSum);
+  }
+
+  let recommendedAmount;
+  if (!investable.length) {
+    recommendedAmount = floorAbsInvestmentAmount(explicitRecommendedAmount ?? applicationAmount);
+  } else if (!multiSelected) {
+    recommendedAmount = trancheSuggestions[0].recommendedAmount;
+  } else if (hasAnyExplicitTrancheRec) {
+    recommendedAmount = floorAbsInvestmentAmount(trancheRecSum ?? explicitRecommendedAmount ?? applicationAmount);
+  } else if (Number.isFinite(explicitRecommendedAmount)) {
+    recommendedAmount = floorAbsInvestmentAmount(explicitRecommendedAmount);
+  } else if (hasAnyExplicitTrancheApp) {
+    recommendedAmount = floorAbsInvestmentAmount(trancheRecSum ?? applicationAmount);
+  } else {
+    recommendedAmount = applicationAmount;
+  }
+
   const warnings = [];
   if (!abs.creditApprovalId) {
     warnings.push("ABS 项目尚未关联 50217 批单，禁止使用普通信用债 50206 授信替代。");
@@ -1351,11 +1423,38 @@ function calculateAbsSuggestion(project, issuer) {
   if (!Number.isFinite(numberOrNull(abs.approvalRatio))) {
     warnings.push("50217 批单未提供投资比例，暂按 20% 生成，请复核。");
   }
+  const textApprovalAmount = numberOrNull(String(abs.creditApprovalText || "").match(/(?:储架)?批\s*([\d.]+)\s*亿/)?.[1]);
+  if (Number.isFinite(approvalAmount) && Number.isFinite(textApprovalAmount) && Math.abs(approvalAmount - textApprovalAmount) > 0.0001) {
+    warnings.push(`50217 批单批复金额（${formatNumber(approvalAmount)}亿元）与授信表述（${formatNumber(textApprovalAmount)}亿元）不一致，请核对主体与授信库中的 50217 批单。`);
+  }
   if (!Number.isFinite(applicationAmount)) warnings.push("ABS 申请投标金额待补充。");
-  const amountRatioConflict = Number.isFinite(calculatedAmount)
-    && [applicationAmount, recommendedAmount].some(amount => Number.isFinite(amount) && amount > calculatedAmount);
+  const trancheRatioConflicts = trancheSuggestions.filter((item) =>
+    Number.isFinite(item.scaleCap)
+    && [item.applicationAmount, item.recommendedAmount].some((val) => Number.isFinite(val) && val > item.scaleCap + 1e-9),
+  );
+  const aggregateRatioConflict = Number.isFinite(calculatedAmount)
+    && [applicationAmount, recommendedAmount].some((val) => Number.isFinite(val) && val > calculatedAmount + 1e-9);
+  const amountRatioConflict = trancheRatioConflicts.length > 0 || aggregateRatioConflict;
   if (amountRatioConflict) {
-    warnings.push(`ABS申请或建议金额超过所选分档规模的${formatNumber(ratio)}%（${formatNumber(calculatedAmount)}亿元）。请核对50217批复金额、所选分档规模及比例，确认后再保存。`);
+    if (multiSelected && trancheRatioConflicts.length) {
+      const detail = trancheRatioConflicts
+        .map((item) => `${item.className || item.shortName || item.durationText}上限${formatNumber(item.scaleCap)}亿元`)
+        .join("、");
+      warnings.push(`ABS申请或建议金额超过对应分档规模的${formatNumber(ratio)}%（${detail}）。请核对50217批复金额、各分档规模及比例，确认后再保存。`);
+    } else {
+      warnings.push(`ABS申请或建议金额超过所选分档规模的${formatNumber(ratio)}%（${formatNumber(calculatedAmount)}亿元）。请核对50217批复金额、所选分档规模及比例，确认后再保存。`);
+    }
+  }
+  if (multiSelected && Number.isFinite(trancheAppSum)) {
+    if (Number.isFinite(flooredApprovalAmount) && trancheAppSum > flooredApprovalAmount + 1e-9) {
+      if (hasAnyExplicitTrancheApp) {
+        warnings.push(`所选各分档申请金额合计（${formatNumber(trancheAppSum)}亿元）超过50217批复金额（${formatNumber(flooredApprovalAmount)}亿元），请核对各档金额与50217批单。`);
+      } else {
+        warnings.push(`所选各分档可投金额合计（${formatNumber(trancheAppSum)}亿元）超过50217批复金额（${formatNumber(flooredApprovalAmount)}亿元），ABS不支持跨档互拨，请在分档结构中填写各档实际申请/建议金额。`);
+      }
+    } else if (!hasAnyExplicitTrancheApp && Number.isFinite(explicitApplicationAmount) && Number.isFinite(applicationAmount) && trancheAppSum > applicationAmount + 1e-9) {
+      warnings.push(`所选各分档上限合计（${formatNumber(trancheAppSum)}亿元）高于申请总额（${formatNumber(applicationAmount)}亿元），ABS不支持跨档互拨，建议在分档结构中明确各档金额。`);
+    }
   }
 
   return {
@@ -1373,6 +1472,26 @@ function calculateAbsSuggestion(project, issuer) {
   };
 }
 
+function formatAbsBidAmountClause(trancheSuggestions, totalAmount, selectedClassText, kind = "application") {
+  if (!Array.isArray(trancheSuggestions) || trancheSuggestions.length <= 1) {
+    const amountText = Number.isFinite(numberOrNull(totalAmount))
+      ? `${formatNumber(totalAmount)}亿元`
+      : "【待补充申请金额】";
+    return `${selectedClassText}金额不超过${amountText}`;
+  }
+  const parts = trancheSuggestions.map((item, index) => {
+    const name = item.className || item.shortName || item.durationText || `分档${index + 1}`;
+    const value = kind === "recommended"
+      ? (item.recommendedAmount ?? item.applicationAmount)
+      : item.applicationAmount;
+    const amountText = Number.isFinite(numberOrNull(value))
+      ? `${formatNumber(value)}亿元`
+      : "【待补充申请金额】";
+    return `${name}金额不超过${amountText}`;
+  });
+  return parts.join("、");
+}
+
 function generateAbsOpinion(project, issuer) {
   const abs = defaultAbsInfo(project.absInfo);
   const suggestion = calculateAbsSuggestion({ ...project, absInfo: abs }, issuer);
@@ -1385,12 +1504,18 @@ function generateAbsOpinion(project, issuer) {
   const displayedTranches = descriptiveTranches.length ? descriptiveTranches : tranches;
   const selectedTranches = suggestion.selectedTranches?.length ? suggestion.selectedTranches : displayedTranches;
   const selectedClassText = formatAbsClassList(selectedTranches) || abs.selectedClass || "优先级";
-  const applicationAmount = Number.isFinite(numberOrNull(suggestion.applicationAmount))
-    ? `${formatNumber(suggestion.applicationAmount)}亿元`
-    : "【待补充申请金额】";
-  const recommendedAmount = Number.isFinite(numberOrNull(suggestion.recommendedAmount))
-    ? `${formatNumber(suggestion.recommendedAmount)}亿元`
-    : applicationAmount;
+  const applicationBidClause = formatAbsBidAmountClause(
+    suggestion.trancheSuggestions,
+    suggestion.applicationAmount,
+    selectedClassText,
+    "application",
+  );
+  const recommendedBidClause = formatAbsBidAmountClause(
+    suggestion.trancheSuggestions,
+    suggestion.recommendedAmount ?? suggestion.applicationAmount,
+    selectedClassText,
+    "recommended",
+  );
   const ratioText = Number.isFinite(numberOrNull(suggestion.suggestedRatio))
     ? `${formatNumber(suggestion.suggestedRatio)}%`
     : "【待补充比例】";
@@ -1404,7 +1529,7 @@ function generateAbsOpinion(project, issuer) {
     ? `基础资产为：${trimEndingPunctuation(abs.underlyingAsset)}`
     : "基础资产为：【待补充基础资产】";
   const enhancerSentence = abs.creditEnhancementParty
-    ? `${abs.creditEnhancementType || "增信/支持主体"}为${trimEndingPunctuation(abs.creditEnhancementParty)}`
+    ? `${abs.creditEnhancementType || "差额支付承诺人"}为${trimEndingPunctuation(abs.creditEnhancementParty)}`
     : "【待补充差额支付承诺人/流动性支持承诺人】";
   const rateSentence = formatAbsRateSentence(selectedTranches);
   const ratioSentence = formatAbsRatioSentence(selectedClassText, ratioText, selectedTranches);
@@ -1415,8 +1540,8 @@ function generateAbsOpinion(project, issuer) {
     ratingSentence,
     `${assetSentence}，${enhancerSentence}。`,
     `授信方面，${creditSentence}。`,
-    `${branch}拟申请投标${selectedClassText}金额不超过${applicationAmount}。`,
-    `拟建议投标${selectedClassText}金额不超过${recommendedAmount}${ratioSentence}。`,
+    `${branch}拟申请投标${applicationBidClause}。`,
+    `拟建议投标${recommendedBidClause}${ratioSentence}。`,
     rateSentence,
     "以上妥否，请领导审核。",
     approver,

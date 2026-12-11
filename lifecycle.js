@@ -1,12 +1,13 @@
 import {
   compactSelectedAbsShortNames,
   expandCombinedShortNames,
+  floorAbsInvestmentAmount,
   floorInvestmentAmount,
   normalizeGuaranteeInfo,
   normalizeRatingAgency,
   parseUnderwriterNames,
-} from "./core.js?v=20261211v5542";
-import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261211v5542";
+} from "./core.js?v=20261211v5543";
+import { isBondSettlementDay, shiftBondBusinessDays } from "./bond-settlement-calendar.js?v=20261211v5543";
 
 const PROJECT_STATUSES = new Set([
   "未投标",
@@ -840,6 +841,8 @@ function normalizeAbsLayer(input = {}) {
     debtRatingAgency: normalizeRatingAgency(input.debtRatingAgency),
     inquiryLow: numberOrNull(input.inquiryLow),
     inquiryHigh: numberOrNull(input.inquiryHigh),
+    applicationAmount: numberOrNull(input.applicationAmount),
+    recommendedAmount: numberOrNull(input.recommendedAmount),
     selected: Boolean(input.selected),
   };
 }
@@ -1701,12 +1704,16 @@ export function fillBidAtUpperLimit(project, index) {
   const target = levels.findIndex(level => numberOrNull(level.bidRate) === rate || (numberOrNull(level.bidRate) === null && numberOrNull(level.bidAmount) === null));
   const other = [...levels.filter((_, i) => i !== target), ...(tranche.outsourcedBids || [])];
   if (other.some(level => numberOrNull(level.bidAmount) !== null && numberOrNull(level.bidAmount) < 0)) return { issue: "请先修正负数投标量。" };
+  const isAbs = Boolean(normalizeInstrumentType(project.instrumentType));
+  const floorAmount = isAbs ? floorAbsInvestmentAmount : floorInvestmentAmount;
+  const unitText = isAbs ? "100万元" : "1000万元";
+  const unitLabel = isAbs ? "百万整数" : "千万整数";
   const used = other.reduce((sum, level) => sum + (numberOrNull(level.bidAmount) || 0), 0);
-  const limit = floorInvestmentAmount(scale * ratio / 100);
-  if (limit <= 0) return { issue: "可投金额不足1000万元，向下取整后为0，无法填入标位。" };
-  const amount = floorInvestmentAmount(limit - used);
+  const limit = floorAmount(scale * ratio / 100);
+  if (limit <= 0) return { issue: `可投金额不足${unitText}，向下取整后为0，无法填入标位。` };
+  const amount = floorAmount(limit - used);
   if (amount <= 0) return { issue: limit > used
-    ? "剩余可投额度不足1000万元，无法按千万整数填入标位。"
+    ? `剩余可投额度不足${unitText}，无法按${unitLabel}填入标位。`
     : "其他标位已占满允许投资量，无剩余额度。" };
   const bid = { ...(levels[target] || {}), id: levels[target]?.id || crypto.randomUUID(), bidRate: rate, bidAmount: amount };
   const bidLevels = target < 0 ? [...levels, bid] : levels.map((level, i) => i === target ? bid : level);

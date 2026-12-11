@@ -19,6 +19,7 @@ import {
   durationToDays,
   expandCombinedShortNames,
   findIssuer,
+  floorAbsInvestmentAmount,
   floorInvestmentAmount,
   generateOpinion,
   inferAbsClassNameFromShortName,
@@ -45,6 +46,23 @@ test("investment amounts floor to 1000万元 without losing exact floating-point
   for (const amount of [null, undefined, NaN, Infinity]) assert.equal(floorInvestmentAmount(amount), null);
 });
 
+test("ABS investment amounts floor to 100万元 without losing exact floating-point boundaries", () => {
+  for (const [amount, expected] of [
+    [0.486, 0.48],
+    [0.64, 0.64],
+    [0.549, 0.54],
+    [0.59, 0.59],
+    [0.29, 0.29],
+    [0.009, 0],
+    [0.01, 0.01],
+    [0, 0],
+    [1.9999999, 1.99],
+  ]) {
+    assert.equal(floorAbsInvestmentAmount(amount), expected, String(amount));
+  }
+  for (const amount of [null, undefined, NaN, Infinity]) assert.equal(floorAbsInvestmentAmount(amount), null);
+});
+
 test("ordinary flow opinion floors both application and recommendation while retaining scale and term rules", () => {
   const project = parseProjectBrief(`26测试01A
 26测试01B 非我行主承 武汉分行
@@ -61,16 +79,20 @@ test("ordinary flow opinion floors both application and recommendation while ret
   assert.deepEqual(project, before);
 });
 
-test("ABS automatic and explicit investment suggestions floor without changing source scales or approvals", () => {
+test("ABS automatic and explicit investment suggestions floor to 100万元 without changing source scales or approvals", () => {
   const project = { instrumentType: "ABS", issueScale: 2.7, absInfo: { approvalRatio: 20,
     tranches: [{ className: "优先A1级", scale: 2.7, selected: true }] } };
-  for (const fields of [{}, { approvalAmount: 0.54 }, { applicationAmount: 0.59, recommendedAmount: 0.54 }]) {
+  for (const [fields, expectedApp, expectedRec] of [
+    [{}, 0.54, 0.54],
+    [{ approvalAmount: 0.549 }, 0.54, 0.54],
+    [{ applicationAmount: 0.599, recommendedAmount: 0.549 }, 0.59, 0.54],
+  ]) {
     const input = { ...project, absInfo: { ...project.absInfo, ...fields } };
     const before = structuredClone(input);
     const suggestion = calculateSuggestion(input, null);
-    assert.equal(suggestion.applicationAmount, 0.5);
-    assert.equal(suggestion.recommendedAmount, 0.5);
-    assert.equal(suggestion.trancheSuggestions[0].investmentAmount, 0.5);
+    assert.equal(suggestion.applicationAmount, expectedApp);
+    assert.equal(suggestion.recommendedAmount, expectedRec);
+    assert.equal(suggestion.trancheSuggestions[0].investmentAmount, 0.54);
     assert.deepEqual(input, before);
   }
 });
@@ -1077,4 +1099,129 @@ test("ABS helpers classify numbered/subordinate tranches, expand A1/A2 short nam
   };
   assert.equal(matchProjectIssuer(absProject, [originator, enhancer])?.id, "enh-1");
   assert.equal(matchProjectIssuer(absProject, [originator])?.id, "orig-1");
+});
+
+test("ABS default suggestion caps shelf approval by selected tranche scale * ratio and warns when 50217 approvalAmount mismatches rawText", () => {
+  const project = {
+    instrumentType: "ABS",
+    shortName: "26HX2A1",
+    branch: "西安分行",
+    issueScale: 6.79,
+    absInfo: {
+      planName: "西部-中泰-核信租赁2期资产支持专项计划",
+      totalScale: 6.79,
+      bookDate: "2026-12-14",
+      creditApprovalId: "approval-50217",
+      creditEnhancementParty: "中陕核工业集团有限公司",
+      creditApprovalText: "总行储架批1.6亿，每期投资金额不超过该期优先A级发行规模的20%，投资期限不超过3年且不超过优先级A预期到期日",
+      approvalAmount: 3.5,
+      approvalRatio: 20,
+      approvalTermText: "3年",
+      tranches: [
+        { className: "优先A1级", shortName: "26HX2A1", scale: 2.43, sharePct: 35.79, expectedMaturityDate: "2027-08-26", debtRating: "AAA", debtRatingAgency: "东方金诚", selected: true },
+        { className: "优先A2级", shortName: "26HX2A2", scale: 3.2, sharePct: 47.13, expectedMaturityDate: "2028-11-24", debtRating: "AAA", debtRatingAgency: "东方金诚", selected: false },
+        { className: "优先B级", shortName: "26HX2B", scale: 0.82, sharePct: 12.08, expectedMaturityDate: "2029-05-25", debtRating: "AA+", debtRatingAgency: "东方金诚", selected: false },
+      ],
+    },
+  };
+  const generated = generateOpinion(project, null);
+  assert.equal(generated.suggestion.applicationAmount, 0.48);
+  assert.equal(generated.suggestion.recommendedAmount, 0.48);
+  assert.equal(generated.suggestion.amountRatioConflict, false);
+  assert.match(generated.opinion, /差额支付承诺人为中陕核工业集团有限公司/);
+  assert.match(generated.opinion, /拟申请投标优先A1级金额不超过0\.48亿元/);
+  assert.match(generated.opinion, /拟建议投标优先A1级金额不超过0\.48亿元/);
+  assert.doesNotMatch(generated.opinion, /3\.5亿元/);
+  assert.ok(generated.warnings.some((w) => w.includes("3.5亿元") && w.includes("1.6亿元")));
+
+  const customEnhancer = generateOpinion({ ...project, absInfo: { ...project.absInfo, creditEnhancementType: "流动性支持承诺人" } }, null);
+  assert.match(customEnhancer.opinion, /流动性支持承诺人为中陕核工业集团有限公司/);
+
+  // When 50217 approvalAmount is tighter than scale * ratio, approvalAmount still caps it.
+  const tighter = generateOpinion({ ...project, absInfo: { ...project.absInfo, approvalAmount: 0.3 } }, null);
+  assert.equal(tighter.suggestion.applicationAmount, 0.3);
+  assert.equal(tighter.suggestion.recommendedAmount, 0.3);
+});
+
+test("multi-tranche ABS writes per-tranche application and recommendation amounts with 100万元 flooring", () => {
+  const baseProject = {
+    instrumentType: "ABS",
+    shortName: "26HX2A1/A2",
+    branch: "西安分行",
+    issueScale: 6.79,
+    absInfo: {
+      planName: "西部-中泰-核信租赁2期资产支持专项计划",
+      totalScale: 6.79,
+      bookDate: "2026-12-14",
+      creditApprovalId: "approval-50217",
+      creditEnhancementParty: "中陕核工业集团有限公司",
+      creditApprovalText: "总行储架批1.6亿，每期投资金额不超过该期优先A级发行规模的20%，投资期限不超过3年且不超过优先级A预期到期日",
+      approvalAmount: 1.6,
+      approvalRatio: 20,
+      approvalTermText: "3年",
+      tranches: [
+        { className: "优先A1级", shortName: "26HX2A1", scale: 2.43, sharePct: 35.79, expectedMaturityDate: "2027-08-26", debtRating: "AAA", debtRatingAgency: "东方金诚", inquiryLow: 1.4, inquiryHigh: 2.5, selected: true },
+        { className: "优先A2级", shortName: "26HX2A2", scale: 3.2, sharePct: 47.13, expectedMaturityDate: "2028-11-24", debtRating: "AAA", debtRatingAgency: "东方金诚", inquiryLow: 1.7, inquiryHigh: 2.8, selected: true },
+        { className: "优先B级", shortName: "26HX2B", scale: 0.82, sharePct: 12.08, expectedMaturityDate: "2029-05-25", debtRating: "AA+", debtRatingAgency: "东方金诚", selected: false },
+      ],
+    },
+  };
+
+  // (a) Auto per-tranche calculation within 50217 shelf cap (0.48 + 0.64 = 1.12 <= 1.6)
+  const generated = generateOpinion(baseProject, null);
+  assert.equal(generated.suggestion.applicationAmount, 1.12);
+  assert.equal(generated.suggestion.recommendedAmount, 1.12);
+  assert.equal(generated.suggestion.amountRatioConflict, false);
+  assert.deepEqual(
+    generated.suggestion.trancheSuggestions.map((t) => [t.className, t.applicationAmount, t.recommendedAmount]),
+    [["优先A1级", 0.48, 0.48], ["优先A2级", 0.64, 0.64]],
+  );
+  assert.match(generated.opinion, /西安分行拟申请投标优先A1级金额不超过0\.48亿元、优先A2级金额不超过0\.64亿元。/);
+  assert.match(generated.opinion, /拟建议投标优先A1级金额不超过0\.48亿元、优先A2级金额不超过0\.64亿元，投资比例不超过优先A1级、优先A2级各档发行规模的20%。/);
+  assert.doesNotMatch(generated.opinion, /合计不超过/);
+
+  // (b) Tighter 50217 approvalAmount caps aggregate and warns that ABS does not support cross-tranche reallocation
+  const tight = generateOpinion({
+    ...baseProject,
+    absInfo: { ...baseProject.absInfo, approvalAmount: 0.7 },
+  }, null);
+  assert.equal(tight.suggestion.applicationAmount, 0.7);
+  assert.equal(tight.suggestion.recommendedAmount, 0.7);
+  assert.match(tight.opinion, /西安分行拟申请投标优先A1级金额不超过0\.48亿元、优先A2级金额不超过0\.64亿元。/);
+  assert.ok(tight.warnings.some((w) => w.includes("ABS不支持跨档互拨")));
+
+  // (c) Explicit per-tranche overrides within both ratio caps and 50217 cap produce clean opinion with no warnings
+  const explicit = generateOpinion({
+    ...baseProject,
+    absInfo: {
+      ...baseProject.absInfo,
+      approvalAmount: 0.7,
+      tranches: [
+        { ...baseProject.absInfo.tranches[0], applicationAmount: 0.3 },
+        { ...baseProject.absInfo.tranches[1], applicationAmount: 0.4 },
+        baseProject.absInfo.tranches[2],
+      ],
+    },
+  }, null);
+  assert.equal(explicit.suggestion.applicationAmount, 0.7);
+  assert.equal(explicit.suggestion.recommendedAmount, 0.7);
+  assert.equal(explicit.suggestion.amountRatioConflict, false);
+  assert.match(explicit.opinion, /西安分行拟申请投标优先A1级金额不超过0\.3亿元、优先A2级金额不超过0\.4亿元。/);
+  assert.equal(explicit.warnings.some((w) => w.includes("ABS不支持跨档互拨")), false);
+
+  // (d) Single-tranche ratio breach flags conflict even if aggregate sum is below total calculated cap
+  const breached = generateOpinion({
+    ...baseProject,
+    absInfo: {
+      ...baseProject.absInfo,
+      tranches: [
+        { ...baseProject.absInfo.tranches[0], applicationAmount: 0.6 },
+        { ...baseProject.absInfo.tranches[1], applicationAmount: 0.4 },
+        baseProject.absInfo.tranches[2],
+      ],
+    },
+  }, null);
+  assert.equal(breached.suggestion.applicationAmount, 1);
+  assert.equal(breached.suggestion.amountRatioConflict, true);
+  assert.ok(breached.warnings.some((w) => w.startsWith("ABS申请或建议金额") && w.includes("优先A1级上限0.48亿元")));
 });

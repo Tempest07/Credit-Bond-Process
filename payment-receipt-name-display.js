@@ -1,7 +1,7 @@
-import { extractPaymentReceiptBondShortName, normalizePaymentReceiptBondShortName } from "./payment-receipt-names.js?v=20261211v5542";
+import { extractPaymentReceiptBondShortName, normalizePaymentReceiptBondShortName } from "./payment-receipt-names.js?v=20261211v5543";
 import { paymentReceiptCodeIdentity as codeIdentity, samePaymentReceiptCode as sameCode,
-  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261211v5542';
-import { normalizeManualReceiptName, parseReceiptIdentityReview } from './payment-receipt-identity-review.js?v=20261211v5542';
+  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261211v5543';
+import { normalizeManualReceiptName, parseReceiptIdentityReview } from './payment-receipt-identity-review.js?v=20261211v5543';
 
 const SHORT_NAME_LABEL = /(?:债\s*券|证\s*券)\s*(?:简\s*称|短\s*名)\s*[:：]?\s*/g;
 const compact = value => String(value || "").normalize("NFKC").replace(/[\s\u200b-\u200d\ufeff]/g, "").toUpperCase();

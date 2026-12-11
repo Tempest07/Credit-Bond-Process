@@ -42,6 +42,11 @@ test('covers ABS naming and amounts separately from ordinary-bond credit clauses
   assert.deepEqual(located(text, { kind: 'literal', value: '优先A档' }), ['优先A档', '优先A档', '优先A档']);
 });
 
+test('locates every per-tranche amount in multi-tranche ABS opinions', () => {
+  const text = '西安分行拟申请投标优先A1级金额不超过0.48亿元、优先A2级金额不超过0.64亿元。拟建议投标优先A1级金额不超过0.48亿元、优先A2级金额不超过0.64亿元，投资比例不超过优先A1级、优先A2级各档发行规模的20%。';
+  assert.deepEqual(located(text, { kind: 'amount' }), ['0.48亿元', '0.64亿元', '0.48亿元', '0.64亿元']);
+});
+
 test('literal matches preserve metacharacters and markup as text', () => {
   const text = '优先A(1)+档 <img src=x onerror=alert(1)>；优先A(1)+档';
   assert.deepEqual(located(text, { kind: 'literal', value: '优先A(1)+档' }), ['优先A(1)+档', '优先A(1)+档']);

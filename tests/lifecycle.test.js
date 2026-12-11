@@ -1591,3 +1591,22 @@ test("createProjectRecord expands combined shortName into distinct tranche names
   assert.deepEqual(record.tranches.map((t) => t.shortName), ["26青城15", "26青城16"]);
   assert.deepEqual(record.tranches.map((t) => t.durationText), ["3+3+3Y", "5+5Y"]);
 });
+
+test("fillBidAtUpperLimit floors ABS tranches to 100万元 while preserving ordinary bond 1000万元 precision", () => {
+  const absProject = normalizeProjectRecord({
+    instrumentType: "ABS",
+    issueScale: 6.79,
+    tranches: [
+      { shortName: "26HX2A1", issueScale: 2.43, inquiryHigh: 2.5, suggestedRatio: 20 },
+      { shortName: "26HX2A2", issueScale: 3.2, inquiryHigh: 2.8, suggestedRatio: 20 },
+    ],
+  });
+  assert.equal(fillBidAtUpperLimit(absProject, 0).project.tranches[0].bidLevels[0].bidAmount, 0.48);
+  assert.equal(fillBidAtUpperLimit(absProject, 1).project.tranches[1].bidLevels[0].bidAmount, 0.64);
+
+  const tinyAbs = normalizeProjectRecord({
+    instrumentType: "ABS",
+    tranches: [{ shortName: "26微小A1", issueScale: 0.04, inquiryHigh: 2.5, suggestedRatio: 20 }],
+  });
+  assert.match(fillBidAtUpperLimit(tinyAbs, 0).issue, /不足100万元/);
+});
