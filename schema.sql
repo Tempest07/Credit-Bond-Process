@@ -166,3 +166,10 @@ CREATE INDEX IF NOT EXISTS idx_payment_receipt_matches_target
 
 CREATE INDEX IF NOT EXISTS idx_payment_receipt_events_owner_batch_time
   ON payment_receipt_events(owner_user_id, batch_id, created_at);
+
+CREATE TABLE IF NOT EXISTS valuation_user_state (
+  user_id TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);

@@ -1,4 +1,4 @@
-import { dataProviderLabel } from './market-data-source.js?v=20261211v5544';
+import { dataProviderLabel } from './market-data-source.js?v=20261213v5545';
 
 const API = './api/valuation/';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -17,7 +17,7 @@ document.addEventListener('click', event => {
 async function request(path, body) {
   const r = await fetch(API + path, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : {'Content-Type':'application/json'}, ...(body === undefined ? {} : {body:JSON.stringify(body)}) });
   let p;
-  try { p = await r.json(); } catch { throw new Error('估值服务尚未启动，请使用 实验估值服务'); }
+  try { p = await r.json(); } catch { throw new Error('估值服务暂时不可用，请稍后重试'); }
   if (!r.ok || p.ok === false) throw new Error(p.error || '估值请求失败');
   return p;
 }
@@ -61,8 +61,8 @@ function render() {
   el.hidden=false; el.classList.add('va-assistant');
   const canAnalyze = Boolean(target.issuerName && target.shortName && target.durationText && status?.dmConfigured && status?.models?.length);
   el.innerHTML=`<div class="va-header"><strong>估值助手 <small class="va-beta-label">AI Beta</small></strong><span class="va-model-mark">${escape(run?.model || status?.defaultModel || "模型待连接")}</span></div><div class="va-actions"><button type="button" data-action="analyze" ${pending||!canAnalyze?'disabled':''}>${pending?'正在处理…':'生成估值'}</button><button type="button" data-action="history" ${pending?'disabled':''}>记录与经验</button></div>
-  ${!status?.dmConfigured ? '<div class="va-notice">实验服务尚未连接，原估值助手可继续使用。</div>' : ''}
-  ${status?.dmConfigured && !status?.models?.length ? '<div class="va-notice">本地模型未就绪，请启动模型服务后重新打开助手。</div>' : ''}
+  ${!status?.dmConfigured ? '<div class="va-notice">行情数据源尚未配置，原估值助手可继续使用。</div>' : ''}
+  ${status?.dmConfigured && !status?.models?.length ? '<div class="va-notice">DeepSeek 估值模型尚未配置，请检查服务端密钥。</div>' : ''}
   <div class="va-message" role="status" aria-live="polite">${escape(message)}</div>
   ${run ? `<div class="va-run-meta">${escape(run.evidence.target.shortName)} · ${escape(new Date(run.createdAt).toLocaleString('zh-CN'))}${run.evidence.sample?' · 演示':''}</div>${run.status==='complete' ? run.result.output.results.map(resultCard).join('') : `<div class="va-notice">${escape(run.error || '记录未完成')}</div>`}<details><summary>本次采用的经验（${run.learning.experiences.length}）</summary><div class="va-text">${run.learning.experiences.map(e=>`<p>${escape(e.text)}</p>`).join('') || '未采用历史经验'}${run.learning.reviewRequired ? `<div>有 ${run.learning.reviewRequired} 条旧经验待复核，本次未采用。</div>` : ''}<div>经验范围：同主体、品种、市场、发行方式及期限结构。</div></div></details>`:''}
   <div id="vaHistory"></div>`;
@@ -96,7 +96,7 @@ async function onClick(event) {
     payload={runId:run.id,targetIndex:Number(button.dataset.index),finalYield:Number(form.querySelector('[data-field="yield"]').value),reason:form.querySelector('textarea').value};
     drafts.set(`${run.id}:${payload.targetIndex}`,payload);
   } else payload={sample:action==='sample',target,model};
-  pending=true; message=action==='feedback'?'保存修正并生成待确认经验…':'正在读取材料并调用本地模型，结果会进行引用和算术核验…'; render();
+  pending=true; message=action==='feedback'?'保存修正并生成待确认经验…':'正在读取材料并调用 DeepSeek 研判，结果会进行引用和算术核验…'; render();
   try {
     const p=await request(action==='feedback'?'feedback':'analyze',payload);
     if (generation!==currentGeneration) {message='原输入的处理已完成并保存，请在记录中查看；当前输入需要重新估值。';}
