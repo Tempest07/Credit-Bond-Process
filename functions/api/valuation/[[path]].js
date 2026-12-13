@@ -113,7 +113,7 @@ export async function onRequest(context) {
     let evidence;
     try {
       evidence = await (context.collectEvidence || collectModelValuationEvidence)(
-        { post: (p, b) => client.post(p, b, { signal }), sourceInfo: () => client.sourceInfo?.() },
+        { post: (p, b, opts = {}) => client.post(p, b, { ...opts, signal }), sourceInfo: () => client.sourceInfo?.() },
         body.target,
       );
     } catch (error) {

@@ -45,6 +45,22 @@ test('option metadata does not spend one issuance query per bond in a valuation 
   assert.deepEqual(c.calls.map(call => call.api), ['bondDimInfo']);
 });
 
+test('qbDimensionOnly option skips per-bond creditBondIssueInfo even when valuation requests secFullName and bondTypeDesc', async () => {
+  const c = client({
+    bondDimInfo: [dimension],
+    creditBondIssueInfo: () => { throw new Error('creditBondIssueInfo must not be called in qbDimensionOnly batch'); },
+  });
+  const result = await basicFallback(
+    BASIC,
+    { securityIdList: [code], fieldNames: ['securityId', 'secShortName', 'secFullName', 'bondTypeDesc', 'paymentOrder'] },
+    c,
+    { qbDimensionOnly: true },
+  );
+  assert.equal(result.length, 1);
+  assert.equal(result[0].secFullName, dimension.sec_full_nm);
+  assert.deepEqual(c.calls.map(call => call.api), ['bondDimInfo']);
+});
+
 test('QB basic query is bounded, requires full market code or exact name, and never scans a table', async () => {
   for (const input of [ {}, { securityIdList: ['012682405'] }, { securityIdList: ['012682405.HK'] },
     { secShortNameList: [''] }, { secShortNameList: ['测试,另一券'] },

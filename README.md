@@ -2,6 +2,11 @@
 
 信用债投资流程意见生成器。粘贴固定格式的项目简表后，页面会解析债券信息、匹配主体最新授信、应用投资比例与终批规则，并生成可编辑的流程意见。
 
+## v5.5.5.1 · 债券估值 AI 端到端极速提速（~4–5 秒出结果，保持 ~1 bp 精度）（2026-12-13）
+
+- **取数提速（~10s/超限 → ~0.8s）**：估值取数链路改为 QB 批量维度查询（`qbDimensionOnly`），消除大发行人逐券 `creditBondIssueInfo` 扇出与 32 次调用超限；新增双侧均衡前置预筛、行情估值分片并发以及曲线预取与 CFETS 成交并发。
+- **推理提速（~25.7s → ~3.6s）**：新增决策与算术分离架构（`VALUATION_DECISION_SCHEMA` + 确定性 `hydrateValuationOutput`）及 Top-12 均衡剪枝、按 `absGapYears` 排序与预计算 `adjustedYield`，默认以 DeepSeek V4.1-Flash 极速模式运行并完整保留所有反幻觉与依据核验门禁（可通过 `VALUATION_DEEPSEEK_THINKING=enabled` 切换深度思考模式）。
+
 ## v5.5.5 · DeepSeek 债券估值 AI 精度校准与曲线/科创分桶增强（2026-12-13）
 
 - 债券估值助手（AI Beta）完成真实信用债留一法基准评测与提示词/算据校准（`valuation-evidence-2`）：剥离非分析审计日志解决大发行人超上下文预算报错，新增 `gapYears`、`curveSpreadBp`、最小跨度与合理斜率保护及目标异侧直接插值券对。

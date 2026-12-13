@@ -1,13 +1,15 @@
 import {
-  VALUATION_SCHEMA,
-  VALUATION_SYSTEM,
+  VALUATION_DECISION_SCHEMA,
+  VALUATION_FAST_SYSTEM,
   VALUATION_PROMPT_VERSION,
+  hydrateValuationOutput,
   validateValuationOutput,
   buildCalculationEvidence,
 } from "../../valuation-model.js";
 
 export const DEEPSEEK_VALUATION_ENDPOINT = "https://api.deepseek.com/chat/completions";
 export const DEFAULT_VALUATION_DEEPSEEK_MODEL = "deepseek-flash";
+export const DEFAULT_VALUATION_DEEPSEEK_THINKING = "disabled";
 export const DEFAULT_VALUATION_DEEPSEEK_TIMEOUT_MS = 90000;
 export const ALLOWED_VALUATION_DEEPSEEK_MODELS = new Set([
   "deepseek-v4-pro",
@@ -27,7 +29,7 @@ export function deepseekValuationConfig(env = {}) {
   if (!ALLOWED_VALUATION_DEEPSEEK_MODELS.has(model)) {
     throw failure("DEEPSEEK_VALUATION_CONFIG", 503, "DeepSeek 估值模型配置无效，请检查服务端配置。");
   }
-  const thinking = String(env.VALUATION_DEEPSEEK_THINKING || "enabled").trim().toLowerCase();
+  const thinking = String(env.VALUATION_DEEPSEEK_THINKING || DEFAULT_VALUATION_DEEPSEEK_THINKING).trim().toLowerCase();
   if (!["enabled", "disabled"].includes(thinking)) {
     throw failure("DEEPSEEK_VALUATION_CONFIG", 503, "DeepSeek 估值思考模式配置无效，请检查服务端配置。");
   }
@@ -70,14 +72,15 @@ export async function analyzeValuationWithDeepseek(evidence, learning, env, opti
       },
     };
   }
-  const modelEvidence = compactEvidenceForModel(evidence);
+  const fullCalculationEvidence = buildCalculationEvidence(evidence);
+  const { modelEvidence, modelCalculationEvidence } = compactEvidenceForModel(evidence, fullCalculationEvidence);
   if (JSON.stringify({ evidence: modelEvidence, learning }).length > 200000) {
     throw failure("DEEPSEEK_VALUATION_INPUT", 400, "本次估值材料超过上下文预算，请缩小候选范围后重试。");
   }
   const material = JSON.stringify({
     evidence: modelEvidence,
     learning,
-    calculationEvidence: buildCalculationEvidence(evidence),
+    calculationEvidence: modelCalculationEvidence,
   });
   if (material.length > 256000) {
     throw failure("DEEPSEEK_VALUATION_INPUT", 400, "本次估值材料及计算依据超过上下文预算。");
@@ -102,7 +105,7 @@ export async function analyzeValuationWithDeepseek(evidence, learning, env, opti
         invoked = await invokeDeepseek(messages, config, {
           fetchImpl,
           signal,
-          maxTokens: 16384,
+          maxTokens: config.thinking === "disabled" ? 4096 : 16384,
           thinking: config.thinking,
         });
       } catch (error) {
@@ -117,11 +120,12 @@ export async function analyzeValuationWithDeepseek(evidence, learning, env, opti
         throw error;
       }
       calls.push(invoked.metrics);
-      const validation = validateValuationOutput(invoked.output, evidence);
-      options.onAttempt?.({ attempt, ...invoked, validation });
+      const output = hydrateValuationOutput(invoked.output, evidence);
+      const validation = validateValuationOutput(output, evidence);
+      options.onAttempt?.({ attempt, ...invoked, output, validation });
       if (validation.ok) {
         return {
-          output: invoked.output,
+          output,
           provider: "deepseek",
           model: config.model,
           promptVersion: VALUATION_PROMPT_VERSION,
@@ -135,7 +139,7 @@ export async function analyzeValuationWithDeepseek(evidence, learning, env, opti
       }
       messages.push(
         { role: "assistant", content: JSON.stringify(invoked.output) },
-        { role: "user", content: `请修正以下核验错误（严格复用 calculationEvidence 中的精确 bp，逐券重算 adjustedYield、weight 之和=1.0、加权均值 center 及精确 min/max 区间），只返回符合 JSON Schema 的完整 JSON：${safeErrors.join("；")}` },
+        { role: "user", content: `请修正以下核验错误（严格只选用 calculationEvidence.options 中实际存在的 tenorBasis 方法与 marketOptions 实测券对，确保 weight 为正且合计严格等于 1.0），只返回符合 JSON Schema 的完整 JSON：${safeErrors.join("；")}` },
       );
     }
   }, timeoutMs, options.signal);
@@ -188,25 +192,91 @@ ${JSON.stringify(schema)}
   return proposal;
 }
 
-function compactEvidenceForModel(evidence) {
-  if (!evidence || typeof evidence !== "object") return evidence;
+function marketBucketKey(profile = {}) {
+  if (!profile?.market) return "";
+  return `${profile.market}:${profile.exchangeTech ? "tech" : "std"}`;
+}
+
+function selectCandidatesForModel(evidence, fullCalculationEvidence, maxPerTarget = 12) {
+  const all = Array.isArray(evidence?.candidates) ? evidence.candidates : [];
+  if (all.length <= maxPerTarget) return new Set(all.map((c) => c.securityId));
+  const kept = new Set();
+  const byId = new Map(all.map((c) => [c.securityId, c]));
+  const targets = Array.isArray(evidence?.targets) ? evidence.targets : [];
+
+  for (let targetIndex = 0; targetIndex < targets.length; targetIndex++) {
+    const t = targets[targetIndex];
+    const targetProfile = { ...(evidence.target?.profile || {}), ...(t?.profile || {}) };
+    const tgtBucket = marketBucketKey(targetProfile);
+    const poolIds = Array.isArray(t?.candidateSecurityIds)
+      ? t.candidateSecurityIds
+      : all.map((c) => c.securityId);
+    const pool = poolIds.map((id) => byId.get(id)).filter(Boolean);
+    const sameBucket = pool.filter((c) => marketBucketKey(c.profile) === tgtBucket);
+    const otherBucket = pool.filter((c) => marketBucketKey(c.profile) !== tgtBucket);
+    const byDist = (list) => [...list].sort((a, b) => Math.abs(a.years - t.years) - Math.abs(b.years - t.years));
+
+    const targetPicked = new Set();
+    const pick = (c) => {
+      if (!c || targetPicked.size >= maxPerTarget) return;
+      targetPicked.add(c.securityId);
+    };
+    byDist(sameBucket.filter((c) => c.years <= t.years)).slice(0, 4).forEach(pick);
+    byDist(sameBucket.filter((c) => c.years > t.years)).slice(0, 4).forEach(pick);
+    byDist(otherBucket.filter((c) => c.years <= t.years)).slice(0, 2).forEach(pick);
+    byDist(otherBucket.filter((c) => c.years > t.years)).slice(0, 2).forEach(pick);
+    byDist(pool).forEach(pick);
+
+    for (const id of targetPicked) kept.add(id);
+    // Keep both securityIds of top observedPair marketOptions for every selected candidate
+    for (const aid of fullCalculationEvidence) {
+      if (aid.targetIndex !== targetIndex || !targetPicked.has(aid.securityId)) continue;
+      const topPair = aid.marketOptions?.[0]?.securityIds;
+      if (Array.isArray(topPair)) {
+        for (const refId of topPair) {
+          if (byId.has(refId)) kept.add(refId);
+        }
+      }
+    }
+  }
+  return kept;
+}
+
+function compactEvidenceForModel(evidence, fullCalculationEvidence = []) {
+  if (!evidence || typeof evidence !== "object") {
+    return { modelEvidence: evidence, modelCalculationEvidence: fullCalculationEvidence };
+  }
   const { dataSources: _ds, ...rest } = evidence;
+  const keptIds = selectCandidatesForModel(evidence, fullCalculationEvidence, 12);
   const candidates = Array.isArray(evidence.candidates)
-    ? evidence.candidates.map((c) => {
-      const { providerInfo: _pi, ...clean } = c || {};
-      return clean;
-    })
+    ? evidence.candidates
+      .filter((c) => keptIds.has(c?.securityId))
+      .map((c) => {
+        const { providerInfo: _pi, ...clean } = c || {};
+        return clean;
+      })
     : [];
-  const excluded = Array.isArray(evidence.excluded) ? evidence.excluded.slice(0, 30) : [];
-  return { ...rest, candidates, excluded };
+  const targets = Array.isArray(evidence.targets)
+    ? evidence.targets.map((t) => (
+      Array.isArray(t?.candidateSecurityIds)
+        ? { ...t, candidateSecurityIds: t.candidateSecurityIds.filter((id) => keptIds.has(id)) }
+        : t
+    ))
+    : [];
+  const excluded = Array.isArray(evidence.excluded) ? evidence.excluded.slice(0, 15) : [];
+  const modelCalculationEvidence = fullCalculationEvidence.filter((aid) => keptIds.has(aid.securityId));
+  return {
+    modelEvidence: { ...rest, targets, candidates, excluded },
+    modelCalculationEvidence,
+  };
 }
 
 function buildValuationSystemPrompt() {
-  return `${VALUATION_SYSTEM}
+  return `${VALUATION_FAST_SYSTEM}
 
 JSON 输出要求：只输出一个 JSON 对象，不使用 Markdown 代码块。必须严格满足以下 JSON Schema：
-${JSON.stringify(VALUATION_SCHEMA)}
-每个数组元素与嵌套对象均须包含 schema 要求的全部字段，不得新增未定义字段；无数值时按 schema 填 null，无内容时填 []。`;
+${JSON.stringify(VALUATION_DECISION_SCHEMA)}
+每个数组元素与嵌套对象均须包含 schema 要求的全部字段，不得新增未定义字段；无内容时填 []。`;
 }
 
 async function invokeDeepseek(messages, config, { fetchImpl, signal, maxTokens, thinking }) {

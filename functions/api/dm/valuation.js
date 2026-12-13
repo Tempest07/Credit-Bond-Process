@@ -63,8 +63,11 @@ export async function collectModelValuationEvidence(dm, input, { now = new Date(
   const profile = comparableProfile(input);
   const offeringType = normalizeOffering(input.offeringType);
   const target = { ...input, offeringType, profile };
+  const inputRating = normalizeCurveRating(input.hiddenRating);
+  const maxModelUniverse = targets.length > 1 ? 30 : 20;
   const outstanding = await lookupOutstandingBonds(dm, input);
-  const enriched = await enrichOutstandingWithBasicInfo(dm, outstanding.rows);
+  const preselectedRows = preselectOutstandingRowsForModel(outstanding.rows, targets, input, requestedDate, maxModelUniverse);
+  const enriched = await enrichOutstandingWithBasicInfo(dm, preselectedRows);
   const excluded = [];
   const eligible = [];
   for (const row of enriched) {
@@ -77,9 +80,14 @@ export async function collectModelValuationEvidence(dm, input, { now = new Date(
     else if (!offeringType || !c.offeringType || c.offeringType !== offeringType) reason = '发行方式未知或不匹配';
     if (reason) excluded.push({ shortName: name, reason }); else eligible.push(c);
   }
-  eligible.sort((a, b) => Math.min(...targets.map(t => Math.abs(t.years - a.years))) - Math.min(...targets.map(t => Math.abs(t.years - b.years))));
-  const universe = eligible.slice(0, MAX_MARKET_DATA_SECURITIES);
-  const market = await lookupMarketDataRows(dm, universe.map(c => c.securityId), requestedDate);
+  const universe = selectBalancedUniverse(eligible, targets, maxModelUniverse);
+  const prefetchedCurvePromise = (inputRating && universe.length)
+    ? lookupYieldCurveRows(dm, { impliedRating: inputRating, terms: STANDARD_CURVE_TERMS, valuationDate: requestedDate }).catch(() => null)
+    : Promise.resolve(null);
+  const [market, prefetchedCurve] = await Promise.all([
+    lookupMarketDataRows(dm, universe.map(c => c.securityId), requestedDate),
+    prefetchedCurvePromise,
+  ]);
   const grouped = groupMarketRowsBySecurityId(market.rows);
   const dates = [...new Set(market.rows.map(marketRowValuationDate).filter(d => d && d <= requestedDate))].sort().reverse();
   const actualDate = dates.find(d => universe.some(c => {
@@ -92,81 +100,148 @@ export async function collectModelValuationEvidence(dm, input, { now = new Date(
     if (!v || v.basisFallback) { excluded.push({ shortName: c.shortName, reason: '所选估值日缺少匹配口径估值' }); continue; }
     candidates.push({ securityId: c.securityId, shortName: c.shortName, years: c.years, offeringType: c.offeringType, profile: c.profile, ...v });
   }
-  const inputRating = normalizeCurveRating(input.hiddenRating);
   let rating = inputRating;
   let ratingSource = inputRating ? 'input' : '';
   let curve = null;
   let curveWarning = rating ? '' : '缺少有效隐含评级，未请求评级曲线；不可使用主体评级替代';
-  if (!rating && actualDate && candidates.length) {
-    try {
-      const impRaw = await dm.post(IMPLIED_RATING_PATH, {
-        securityIdList: candidates.slice(0, 12).map(c => c.securityId),
-        startDate: offsetIsoDate(actualDate, -6),
-        endDate: actualDate,
-      });
-      const impRows = rowsFromDm(impRaw);
-      const inferred = [...new Set(
-        impRows
-          .map(r => normalizeCurveRating(pickFirstString(r, ['cbImpliedRating', 'cb_implied_rating', 'impliedRating', 'implied_rating'])))
-          .filter(Boolean),
-      )];
-      if (inferred.length === 1) {
-        rating = inferred[0];
-        ratingSource = 'candidates-implied-rating';
-        curveWarning = '';
-      } else if (inferred.length > 1) {
-        curveWarning = '存续债隐含评级不一致，未自动匹配评级曲线；不可使用主体评级替代';
-      }
-    } catch {
-      // Fail-open: never break evidence collection when implied-rating lookup is unavailable.
-    }
-  }
-  if (rating && actualDate) {
-    try {
-      const raw = await lookupYieldCurveRows(dm, { impliedRating: rating, terms: [...targets.map(t => t.years), ...candidates.map(c => c.years)], valuationDate: actualDate });
-      const rows = raw.rows.filter(r => pickFirstDateString(r, ['valuationDate','valuation_date']) === actualDate);
-      const byTerm = curveRowsByTerm(rows, actualDate);
-      curve = {
-        name: raw.curveName,
-        date: actualDate,
-        impliedRating: rating,
-        ratingSource,
-        nodes: [...new Set([...targets.map(t => t.years), ...candidates.map(c => c.years)])].map(years => ({ years, rate: curveYieldForTerm(byTerm, years) })).filter(n => Number.isFinite(n.rate)),
-      };
-      if (!curve.nodes.length) { curve = null; curveWarning = '所选估值日无可用曲线节点'; }
-    } catch { curveWarning = '评级曲线未取得，本次材料不含曲线'; }
-  }
   const sourceInfo = dm.sourceInfo?.();
-  if (actualDate && (sourceInfo?.primary === 'QB' || sourceInfo?.fallback === 'QB')) {
-    const ibIds = candidates.filter(c => c.securityId.endsWith('.IB')).slice(0, 20).map(c => c.securityId);
-    if (ibIds.length) {
+  const ibIds = (actualDate && (sourceInfo?.primary === 'QB' || sourceInfo?.fallback === 'QB'))
+    ? candidates.filter(c => c.securityId.endsWith('.IB')).slice(0, 20).map(c => c.securityId)
+    : [];
+  const cfetsPromise = ibIds.length
+    ? dm.post(CFETS_TRADE_PATH, { securityIdList: ibIds, date: actualDate }).catch(() => null)
+    : Promise.resolve(null);
+  const curveTask = (async () => {
+    if (!rating && actualDate && candidates.length) {
       try {
-        const tradeRaw = await dm.post(CFETS_TRADE_PATH, { securityIdList: ibIds, date: actualDate });
-        const tradeByCode = new Map(
-          rowsFromDm(tradeRaw).map(r => [normalizeSecurityId(pickFirstString(r, ['securityId', 'security_id'])), r]),
-        );
-        for (const c of candidates) {
-          const t = tradeByCode.get(c.securityId);
-          if (!t) continue;
-          const tradeYield = c.profile.exercisable ? numberOrNull(t.tradeYte) : numberOrNull(t.tradeYtm);
-          if (!Number.isFinite(tradeYield) || tradeYield <= 0 || tradeYield > 50) continue;
-          c.recentTrade = {
-            date: pickFirstDateString(t, ['tradeDate']) || actualDate,
-            yield: round(tradeYield, 4),
-            yieldBasis: c.profile.exercisable ? '行权收益率' : '到期收益率',
-            ...(Number.isFinite(t.dealCount) ? { dealCount: t.dealCount } : {}),
-            source: 'QB / CFETS日度行情',
-          };
+        const impRaw = await dm.post(IMPLIED_RATING_PATH, {
+          securityIdList: candidates.slice(0, 12).map(c => c.securityId),
+          startDate: offsetIsoDate(actualDate, -6),
+          endDate: actualDate,
+        });
+        const impRows = rowsFromDm(impRaw);
+        const inferred = [...new Set(
+          impRows
+            .map(r => normalizeCurveRating(pickFirstString(r, ['cbImpliedRating', 'cb_implied_rating', 'impliedRating', 'implied_rating'])))
+            .filter(Boolean),
+        )];
+        if (inferred.length === 1) {
+          rating = inferred[0];
+          ratingSource = 'candidates-implied-rating';
+          curveWarning = '';
+        } else if (inferred.length > 1) {
+          curveWarning = '存续债隐含评级不一致，未自动匹配评级曲线；不可使用主体评级替代';
         }
       } catch {
-        // Fail-open: secondary trade signal is optional liquidity confirmation only.
+        // Fail-open: never break evidence collection when implied-rating lookup is unavailable.
       }
+    }
+    if (rating && actualDate) {
+      try {
+        const terms = [...targets.map(t => t.years), ...candidates.map(c => c.years)];
+        let raw = (prefetchedCurve && rating === inputRating) ? prefetchedCurve : null;
+        let rows = raw ? raw.rows.filter(r => pickFirstDateString(r, ['valuationDate', 'valuation_date']) === actualDate) : [];
+        if (!rows.length) {
+          raw = await lookupYieldCurveRows(dm, { impliedRating: rating, terms, valuationDate: actualDate });
+          rows = raw.rows.filter(r => pickFirstDateString(r, ['valuationDate', 'valuation_date']) === actualDate);
+        }
+        const byTerm = curveRowsByTerm(rows, actualDate);
+        curve = {
+          name: raw.curveName,
+          date: actualDate,
+          impliedRating: rating,
+          ratingSource,
+          nodes: [...new Set(terms)].map(years => ({ years, rate: curveYieldForTerm(byTerm, years) })).filter(n => Number.isFinite(n.rate)),
+        };
+        if (!curve.nodes.length) { curve = null; curveWarning = '所选估值日无可用曲线节点'; }
+      } catch { curveWarning = '评级曲线未取得，本次材料不含曲线'; }
+    }
+  })();
+  const [, tradeRaw] = await Promise.all([curveTask, cfetsPromise]);
+  if (tradeRaw) {
+    const tradeByCode = new Map(
+      rowsFromDm(tradeRaw).map(r => [normalizeSecurityId(pickFirstString(r, ['securityId', 'security_id'])), r]),
+    );
+    for (const c of candidates) {
+      const t = tradeByCode.get(c.securityId);
+      if (!t) continue;
+      const tradeYield = c.profile.exercisable ? numberOrNull(t.tradeYte) : numberOrNull(t.tradeYtm);
+      if (!Number.isFinite(tradeYield) || tradeYield <= 0 || tradeYield > 50) continue;
+      c.recentTrade = {
+        date: pickFirstDateString(t, ['tradeDate']) || actualDate,
+        yield: round(tradeYield, 4),
+        yieldBasis: c.profile.exercisable ? '行权收益率' : '到期收益率',
+        ...(Number.isFinite(t.dealCount) ? { dealCount: t.dealCount } : {}),
+        source: 'QB / CFETS日度行情',
+      };
     }
   }
   return withDataSources({ source: 'DM bond/valuation/data', sample: false, collectedAt: now.toISOString(), requestedDate, valuationDate: actualDate,
     target, targets: targets.map(t => ({ ...t, candidateSecurityIds: candidates.filter(c => profilesAreComparable(t.profile, c.profile)).map(c => c.securityId) })),
     candidates, excluded, curve, warnings: [curveWarning, eligible.length > universe.length ? `候选${eligible.length}只，按期限接近度查询前${universe.length}只` : '', actualDate && actualDate !== requestedDate ? '最新可用估值日早于请求日' : ''].filter(Boolean),
     counts: { outstanding: outstanding.rows.length, eligible: eligible.length, queried: universe.length, priced: candidates.length } }, dm);
+}
+
+function marketBucketKey(profile = {}) {
+  if (!profile?.market) return '';
+  return `${profile.market}:${profile.exchangeTech ? 'tech' : 'std'}`;
+}
+
+function selectBalancedUniverse(eligible, targets, maxItems) {
+  if (eligible.length <= maxItems) {
+    return [...eligible].sort((a, b) => Math.min(...targets.map(t => Math.abs(t.years - a.years))) - Math.min(...targets.map(t => Math.abs(t.years - b.years))));
+  }
+  const picked = [];
+  const seen = new Set();
+  const add = item => {
+    if (!item || seen.has(item.securityId) || picked.length >= maxItems) return;
+    seen.add(item.securityId);
+    picked.push(item);
+  };
+  const perTarget = Math.max(8, Math.floor(maxItems / targets.length));
+  for (const t of targets) {
+    const tgtBucket = marketBucketKey(t.profile);
+    const pool = eligible.filter(c => profilesAreComparable(t.profile, c.profile));
+    const sameBucket = pool.filter(c => marketBucketKey(c.profile) === tgtBucket);
+    const otherBucket = pool.filter(c => marketBucketKey(c.profile) !== tgtBucket);
+    const byDist = list => [...list].sort((a, b) => Math.abs(a.years - t.years) - Math.abs(b.years - t.years));
+    // Guarantee closest same-bucket peers on both sides of target
+    byDist(sameBucket.filter(c => c.years <= t.years)).slice(0, 4).forEach(add);
+    byDist(sameBucket.filter(c => c.years > t.years)).slice(0, 4).forEach(add);
+    // Guarantee closest cross-market / tech peers for empirical market spread pairs
+    byDist(otherBucket.filter(c => c.years <= t.years)).slice(0, 2).forEach(add);
+    byDist(otherBucket.filter(c => c.years > t.years)).slice(0, 2).forEach(add);
+    byDist(pool).slice(0, perTarget).forEach(add);
+  }
+  const byAny = [...eligible].sort((a, b) => Math.min(...targets.map(t => Math.abs(t.years - a.years))) - Math.min(...targets.map(t => Math.abs(t.years - b.years))));
+  for (const c of byAny) add(c);
+  return picked.sort((a, b) => Math.min(...targets.map(t => Math.abs(t.years - a.years))) - Math.min(...targets.map(t => Math.abs(t.years - b.years))));
+}
+
+function preselectOutstandingRowsForModel(rows, targets, input, requestedDate, maxRows) {
+  if (!Array.isArray(rows) || rows.length <= maxRows) return rows;
+  const parsed = rows.map((row) => {
+    const c = candidateFromOutstandingRow(row, { valuationDate: requestedDate });
+    return { row, c };
+  });
+  const withTenorCount = parsed.filter(item => Number.isFinite(item.c?.years)).length;
+  // Only pre-filter when rows already carry remaining tenors (e.g., QB activeBondInfoByIssuer).
+  if (withTenorCount < rows.length * 0.6) return rows;
+  const targetOffering = normalizeOffering(input.offeringType);
+  const unknownTenor = [];
+  const plausible = [];
+  for (const { row, c } of parsed) {
+    if (!c?.securityId) continue;
+    if (sameSecurity(c, input)) continue;
+    if (!Number.isFinite(c.years)) { unknownTenor.push(row); continue; }
+    if (!targets.some(t => profilesAreComparable(t.profile, c.profile))) continue;
+    if (targetOffering && c.offeringType && c.offeringType !== targetOffering) continue;
+    plausible.push({ row, ...c });
+  }
+  if (!plausible.length) return rows.slice(0, maxRows);
+  const budget = Math.max(12, maxRows - Math.min(unknownTenor.length, 4));
+  const balanced = selectBalancedUniverse(plausible, targets, budget);
+  return [...balanced.map(item => item.row), ...unknownTenor.slice(0, 4)];
 }
 
 export async function onRequestGet(context) {
@@ -373,7 +448,7 @@ async function enrichOutstandingWithBasicInfo(dm, rows) {
         "specialItem",
         "isCrosMar",
       ],
-    });
+    }, { qbDimensionOnly: true });
     basicRows.push(...rowsFromDm(raw));
   }
   const basicById = new Map(basicRows.map((row) => [normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"])), row]));
@@ -388,7 +463,9 @@ async function lookupMarketDataRows(dm, securityIds, valuationDate) {
   const diagnostic = { primaryRequests: 0, fallbackRequests: 0, fallbackSecurities: 0, fallbackErrors: 0 };
   const uniqueIds = [...new Set(securityIds.map(normalizeSecurityId).filter(Boolean))].slice(0, MAX_MARKET_DATA_SECURITIES);
   const startDate = offsetIsoDate(valuationDate, -MARKET_DATA_LOOKBACK_DAYS);
-  for (const securityIdList of chunkIds(uniqueIds, MARKET_DATA_BATCH_SIZE)) {
+  const chunks = chunkIds(uniqueIds, MARKET_DATA_BATCH_SIZE);
+  const chunkResults = await Promise.all(chunks.map(async (securityIdList) => {
+    const chunkRows = [];
     const settled = await Promise.allSettled(PRIMARY_VALUATION_SOURCES.map((valuationSource) => {
       diagnostic.primaryRequests += 1;
       return dm.post(VALUATION_DATA_PATH, {
@@ -415,7 +492,7 @@ async function lookupMarketDataRows(dm, securityIds, valuationDate) {
       fulfilledCount += 1;
       const sourceRows = tagValuationRows(rowsFromDm(item.value), valuationSource).map(normalizeMarketDataObservationRow);
       batchRows.push(...sourceRows);
-      rows.push(...sourceRows);
+      chunkRows.push(...sourceRows);
 
       const returnedIds = new Set(sourceRows
         .map((row) => normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"])))
@@ -438,7 +515,7 @@ async function lookupMarketDataRows(dm, securityIds, valuationDate) {
         });
         const fallbackRows = tagValuationRows(rowsFromDm(fallbackRaw), valuationSource).map(normalizeMarketDataObservationRow);
         batchRows.push(...fallbackRows);
-        rows.push(...fallbackRows);
+        chunkRows.push(...fallbackRows);
       } catch (error) {
         if (isValuationStopError(error)) throw error;
         diagnostic.fallbackErrors += 1;
@@ -460,14 +537,16 @@ async function lookupMarketDataRows(dm, securityIds, valuationDate) {
           endDate: valuationDate,
           fieldNames: VALUATION_YIELD_FIELDS,
         });
-        rows.push(...tagValuationRows(rowsFromDm(shchRaw), VALUATION_SOURCE_SHCH).map(normalizeMarketDataObservationRow));
+        chunkRows.push(...tagValuationRows(rowsFromDm(shchRaw), VALUATION_SOURCE_SHCH).map(normalizeMarketDataObservationRow));
       } catch (error) {
         if (error?.status === 429 || error?.code === "qb_rate_limited" || error?.name === "AbortError" || error?.name === "TimeoutError") {
           throw error;
         }
       }
     }
-  }
+    return chunkRows;
+  }));
+  for (const chunkRows of chunkResults) rows.push(...chunkRows);
   return { rows, diagnostic };
 }
 
@@ -1482,7 +1561,8 @@ function comparableProfile(source = {}) {
     market: marketFromText(text),
     exchangeTech: exchangeMarket && (/科创|科技创新|创新创业|双创/.test(text) || shortNameIsExchangeTech),
     perpetual: textHasPerpetualTerms(text) || tenorLooksPerpetual(tenorText),
-    subordinated: /次级|二级资本|资本补充|TLAC|清偿顺序|劣后/.test(text),
+    subordinated: /次级|二级资本|资本补充|TLAC|清偿顺序|劣后/.test(text)
+      || /^(?:SUB|TIER2|AT1|SEC)/i.test(String(source.qbPaymentOrderCode || "").trim()),
     structured: /ABS|ABN|资产支持|可转债|可交换|REIT|项目收益/.test(text),
     exercisable: Boolean(
       pickFirstDateString(source, ["next_option_date", "nextOptionDate"])
@@ -1559,6 +1639,9 @@ function marketQualityPremiumBp(profile = {}) {
 }
 
 function inferOfferingType(row = {}) {
+  const qbCode = String(row.qbOfferingTypeCode || row.ofr_typ || "").trim().toUpperCase();
+  if (/^(?:PRI|PRV|PRIVATE)$/.test(qbCode)) return "private";
+  if (/^(?:PUB|PUBLIC)$/.test(qbCode)) return "public";
   const text = [
     pickFirstString(row, ["public_offering_status", "publicOfferingStatus"]),
     pickFirstString(row, ["sec_short_name", "secShortName"]),

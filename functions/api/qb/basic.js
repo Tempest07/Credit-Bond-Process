@@ -17,7 +17,7 @@ function looksLikeAbsName(name = '') {
   return false;
 }
 
-export async function basicFallback(path, input = {}, client) {
+export async function basicFallback(path, input = {}, client, options = {}) {
   const route = String(path || '').replace(/^\/dm-quant-func-service\/api\/v1/, '');
   if (route !== BASIC && route !== OUTSTANDING) return null;
   // These QB endpoints are current snapshots, not point-in-time history. Do not
@@ -101,7 +101,8 @@ export async function basicFallback(path, input = {}, client) {
   // ABS rows never appear in creditBondIssueInfo, so skip enriching confirmed ABS rows.
   const metadataOnly = Array.isArray(input.fieldNames) && input.fieldNames.length
     && input.fieldNames.every(field => ['securityId', 'secShortName', 'nextOptionDate', 'bondMatu', 'specialItem'].includes(field));
-  const enrichNames = (metadataOnly ? [] : [...new Set(dimensions
+  const skipIssueEnrichment = metadataOnly || Boolean(options?.qbDimensionOnly);
+  const enrichNames = (skipIssueEnrichment ? [] : [...new Set(dimensions
     .filter(row => cleanText(row.bond_typ).toUpperCase() !== 'ABS')
     .map(row => normalizeNameInput(row.sec_shrt_nm))
     .filter(Boolean))])

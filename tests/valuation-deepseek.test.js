@@ -53,7 +53,7 @@ test("DeepSeek valuation config prefers VALUATION_DEEPSEEK_API_KEY, falls back t
   assert.equal(deepseekValuationConfig({ DEEPSEEK_API_KEY: apiKey, VALUATION_DEEPSEEK_API_KEY: dedicatedKey }).apiKey, dedicatedKey);
   assert.equal(deepseekValuationConfig(baseEnv).apiKey, apiKey);
   assert.equal(deepseekValuationConfig(baseEnv).model, DEFAULT_VALUATION_DEEPSEEK_MODEL);
-  assert.equal(deepseekValuationConfig(baseEnv).thinking, "enabled");
+  assert.equal(deepseekValuationConfig(baseEnv).thinking, "disabled");
   assert.equal(deepseekValuationConfig(baseEnv).timeoutMs, 90000);
   assert.equal(isDeepseekValuationConfigured({ DEEPSEEK_OCR_API_KEY: "sk-ocr-only-key-0123456789abcdef" }), null);
 
@@ -102,14 +102,32 @@ test("evidence gate skips DeepSeek calls when candidates are empty or offeringTy
   assert.equal(result2.output.results[0].center, null);
 });
 
-test("analyzeValuationWithDeepseek invokes official endpoint with thinking enabled, schema prompt, and validates output", async () => {
+test("analyzeValuationWithDeepseek invokes official endpoint with fast disabled thinking by default, supports enabled override, and hydrates Decision-First JSON", async () => {
   const evidence = valuationSample();
   const expectedOutput = validOutputForSample(evidence);
+  const candidate = evidence.candidates.find((c) => evidence.targets[0].candidateSecurityIds?.includes(c.securityId)) || evidence.candidates[0];
+  const decisionOutput = {
+    results: [{
+      targetIndex: 0,
+      analysis: "采用同主体最近期限可比券，无曲线与斜率时按未调整参考处理。",
+      abstain: false,
+      comparables: [{
+        securityId: candidate.securityId,
+        weight: 1,
+        tenorBasis: { method: "none", securityIds: [] },
+        marketBasis: { method: "none", securityIds: [] },
+        rationale: "同主体同市场同发行方式可比券",
+      }],
+      excluded: [],
+      reasons: ["采用同主体最近期限可比券"],
+      limitations: Math.abs(candidate.years - evidence.targets[0].years) > 1e-8 ? ["未做期限调整，仅作未调整参考"] : [],
+    }],
+  };
   let captured;
   const result = await analyzeValuationWithDeepseek(evidence, { experiences: [], cases: [] }, baseEnv, {
     fetchImpl: async (url, init) => {
       captured = { url, init, body: JSON.parse(init.body) };
-      return completion(expectedOutput);
+      return completion(decisionOutput);
     },
   });
   assert.equal(captured.url, DEEPSEEK_VALUATION_ENDPOINT);
@@ -118,8 +136,8 @@ test("analyzeValuationWithDeepseek invokes official endpoint with thinking enabl
   assert.equal(captured.init.headers.Authorization, `Bearer ${apiKey}`);
   assert.equal(captured.body.model, "deepseek-flash");
   assert.equal(captured.body.stream, false);
-  assert.deepEqual(captured.body.thinking, { type: "enabled" });
-  assert.equal(captured.body.temperature, undefined);
+  assert.deepEqual(captured.body.thinking, { type: "disabled" });
+  assert.equal(captured.body.temperature, 0);
   assert.deepEqual(captured.body.response_format, { type: "json_object" });
   assert.match(captured.body.messages[0].content, /JSON Schema/);
   assert.equal(result.provider, "deepseek");
@@ -128,23 +146,25 @@ test("analyzeValuationWithDeepseek invokes official endpoint with thinking enabl
   assert.equal(result.attempts, 1);
   assert.equal(result.calls[0].inputTokens, 1200);
   assert.equal(result.calls[0].reasoningTokens, 200);
-  assert.deepEqual(result.output, expectedOutput);
+  assert.equal(result.output.results[0].center, candidate.rate);
+  assert.equal(result.output.results[0].comparables[0].adjustedYield, candidate.rate);
 
-  // Thinking disabled includes temperature: 0
-  let disabledBody;
+  // Explicit thinking enabled omits temperature and allows 16384 max_tokens
+  let enabledBody;
   await analyzeValuationWithDeepseek(evidence, { experiences: [], cases: [] }, {
     ...baseEnv,
     VALUATION_DEEPSEEK_MODEL: "deepseek-v4-pro",
-    VALUATION_DEEPSEEK_THINKING: "disabled",
+    VALUATION_DEEPSEEK_THINKING: "enabled",
   }, {
     fetchImpl: async (_url, init) => {
-      disabledBody = JSON.parse(init.body);
+      enabledBody = JSON.parse(init.body);
       return completion(expectedOutput);
     },
   });
-  assert.equal(disabledBody.model, "deepseek-v4-pro");
-  assert.deepEqual(disabledBody.thinking, { type: "disabled" });
-  assert.equal(disabledBody.temperature, 0);
+  assert.equal(enabledBody.model, "deepseek-v4-pro");
+  assert.deepEqual(enabledBody.thinking, { type: "enabled" });
+  assert.equal(enabledBody.temperature, undefined);
+  assert.equal(enabledBody.max_tokens, 16384);
 });
 
 test("analyzeValuationWithDeepseek performs one bounded repair on validation failure or malformed JSON and redacts keys", async () => {
@@ -270,4 +290,44 @@ test("analyzeValuationWithDeepseek compacts verbose dataSources and providerInfo
   assert.equal(result.attempts, 1);
   assert.equal(sentContent.includes('"dataSources"'), false);
   assert.equal(sentContent.includes('"providerInfo"'), false);
+});
+
+test("analyzeValuationWithDeepseek prunes 30-bond issuers to top-12 balanced candidates while preserving observedPair refs", async () => {
+  const evidence = valuationSample();
+  const base = evidence.candidates[0];
+  const many = Array.from({ length: 30 }, (_, i) => ({
+    ...base,
+    securityId: `10250${String(i).padStart(4, "0")}.IB`,
+    shortName: `25测试MTN${i}`,
+    years: Number((1 + i * 0.4).toFixed(2)),
+    rate: Number((1.5 + i * 0.03).toFixed(4)),
+  }));
+  evidence.candidates = many;
+  evidence.targets[0].candidateSecurityIds = many.map((c) => c.securityId);
+  let sentMaterial;
+  await analyzeValuationWithDeepseek(evidence, { experiences: [], cases: [] }, baseEnv, {
+    fetchImpl: async (_url, init) => {
+      sentMaterial = JSON.parse(JSON.parse(init.body).messages[1].content);
+      const first = sentMaterial.evidence.candidates[0];
+      return completion({
+        results: [{
+          targetIndex: 0,
+          analysis: "采用最近期限同桶券。",
+          abstain: false,
+          comparables: [{
+            securityId: first.securityId,
+            weight: 1,
+            tenorBasis: { method: "none", securityIds: [] },
+            marketBasis: { method: "none", securityIds: [] },
+            rationale: "最近券",
+          }],
+          excluded: [],
+          reasons: ["采用最近券"],
+          limitations: ["未做期限调整"],
+        }],
+      });
+    },
+  });
+  assert.ok(sentMaterial.evidence.candidates.length <= 12);
+  assert.equal(sentMaterial.calculationEvidence.length, sentMaterial.evidence.candidates.length);
 });

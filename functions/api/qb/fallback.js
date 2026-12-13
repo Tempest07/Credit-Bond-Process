@@ -97,7 +97,7 @@ export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs =
       const client = Object.assign(Object.create(qb), { query: (api, params) => qb.query(api, params, { signal }) });
       let qbRows;
       try {
-        qbRows = await dispatch(path, adaptedInput, client);
+        qbRows = await dispatch(path, adaptedInput, client, options);
         qb.throwIfBlocked?.();
       }
       catch (error) {
@@ -174,17 +174,17 @@ function complete(dmRows, input, path = '') {
   return targets.every(group => group.length && checkedFields.every(field => group.some(row => present(get(row, field)))));
 }
 
-async function dispatch(path, input, client) {
+async function dispatch(path, input, client, options = {}) {
   // Adapters cap a batch, while the shared request budget bounds the complete
   // page. Split larger quote lists rather than silently dropping later bonds.
   const key = ['securityIdList', 'secShortNameList'].find(key => list(input[key]).length > 20);
   if (key) {
     const output = [];
-    for (let i = 0; i < input[key].length; i += 20) output.push(...(await dispatch(path, { ...input, [key]: input[key].slice(i, i + 20) }, client) || []));
+    for (let i = 0; i < input[key].length; i += 20) output.push(...(await dispatch(path, { ...input, [key]: input[key].slice(i, i + 20) }, client, options) || []));
     return output;
   }
   for (const adapter of [basicFallback, marketFallback, ratingsCurvesFallback]) {
-    const result = await adapter(path, input, client);
+    const result = await adapter(path, input, client, options);
     if (result !== null) return result;
   }
   return null;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateValuationOutput, buildCalculationEvidence } from '../valuation-model.js';
+import { validateValuationOutput, buildCalculationEvidence, hydrateValuationOutput } from '../valuation-model.js';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { valuationSample } from '../tools/valuation-sample.mjs';
@@ -142,4 +142,66 @@ test('buildCalculationEvidence filters narrow-span/wild bondSlope pairs and incl
   assert.equal(b1Slopes.some(o => o.securityIds.includes('B2')), false, 'span < 0.15Y must be excluded');
   assert.equal(b1Slopes.some(o => o.securityIds.includes('B3')), true, 'nearest right peer >= 0.15Y included');
   assert.equal(b1Slopes.some(o => o.securityIds.includes('B4')), true, 'direct opposite-side bracket partner included');
+  assert.equal(aids[0].securityId, 'B3', 'calculation aids sorted by absGapYears ascending');
+  assert.equal(b1.years, 4);
+  assert.equal(b1.targetYears, 5);
+  assert.equal(b1.absGapYears, 1);
+  assert.ok(b1Slopes.every(o => Number.isFinite(o.adjustedYield)));
+});
+
+test('hydrateValuationOutput computes exact arithmetic from Decision-First JSON without bypassing validation or overwriting explicit errors', () => {
+  const e = valuationSample();
+  e.target.profile = { ...e.target.profile, market: 'exchange', exchangeTech: true };
+  e.targets[0].profile = { ...e.target.profile };
+  const base = e.candidates[0];
+  e.candidates = [
+    { ...base, securityId: 'IB1', shortName: '25测试MTN001', years: 4.5, rate: 2.00, profile: { ...base.profile, market: 'interbank', exchangeTech: false } },
+    { ...base, securityId: 'IB2', shortName: '25测试MTN002', years: 3.0, rate: 1.90, profile: { ...base.profile, market: 'interbank', exchangeTech: false } },
+    { ...base, securityId: 'EX1', shortName: '25测试K1', years: 3.2, rate: 1.88, profile: { ...base.profile, market: 'exchange', exchangeTech: true } },
+  ];
+  e.targets[0].candidateSecurityIds = ['IB1', 'IB2', 'EX1'];
+  e.curve = {
+    date: base.valuationDate,
+    nodes: [
+      { years: 3.0, rate: 1.70 },
+      { years: 3.2, rate: 1.72 },
+      { years: 4.5, rate: 1.85 },
+      { years: 5.0, rate: 1.90 },
+    ],
+  };
+
+  // Decision-First JSON with curve + empirical observedPair
+  const decision = {
+    results: [{
+      targetIndex: 0,
+      analysis: '目标5Y交易所科创债，选EX1与IB1（带实测券对）按曲线折算。',
+      abstain: false,
+      comparables: [
+        { securityId: 'EX1', weight: 0.6, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'none', securityIds: [] }, rationale: '同桶科创券' },
+        { securityId: 'IB1', weight: 0.4, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'observedPair', securityIds: ['IB2', 'EX1'] }, rationale: '跨市场配实测券对-4bp' },
+      ],
+      excluded: [],
+      reasons: ['按同日曲线与实测跨市场券对折算'],
+      limitations: [],
+    }],
+  };
+  const hydrated = hydrateValuationOutput(decision, e);
+  assert.equal(validateValuationOutput(hydrated, e).ok, true);
+  // EX1: 1.88 + 0.18 = 2.06; IB1: 2.00 + 0.05 - 0.04 = 2.01; center = 0.6*2.06 + 0.4*2.01 = 2.04
+  assert.equal(hydrated.results[0].center, 2.04);
+  assert.equal(hydrated.results[0].low, 2.01);
+  assert.equal(hydrated.results[0].high, 2.06);
+  assert.equal('analysis' in hydrated.results[0], false);
+
+  // Invalid observedPair on same-bucket bond still fails validation with clear market error
+  const badMarket = structuredClone(decision);
+  badMarket.results[0].comparables[0].marketBasis = { method: 'observedPair', securityIds: ['IB2', 'EX1'] };
+  const badRes = validateValuationOutput(hydrateValuationOutput(badMarket, e), e);
+  assert.equal(badRes.ok, false);
+  assert.match(badRes.errors.join(), /市场调整/);
+
+  // Explicit bad adjustedYield is never overwritten
+  const explicitBad = structuredClone(hydrated);
+  explicitBad.results[0].comparables[0].adjustedYield = 9.99;
+  assert.match(validateValuationOutput(hydrateValuationOutput(explicitBad, e), e).errors.join(), /调整算术错误/);
 });
