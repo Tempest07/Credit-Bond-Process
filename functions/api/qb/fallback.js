@@ -1,6 +1,6 @@
 import { createQbClient, isQbStopError } from './client.js';
 import { basicFallback } from './basic.js';
-import { marketFallback } from './market.js';
+import { marketFallback, CFETS_TRADE_PATH } from './market.js';
 import { ratingsCurvesFallback } from './ratings-curves.js';
 import { resolveDataSourceMode } from '../_data-source.js';
 import { VALUATION_DATA_PATH, classifyValuationType, parseValuationSource } from '../dm/_valuation-data.js';
@@ -71,7 +71,7 @@ export function createFallbackClient(env, request, dm, { qbClient, dmTimeoutMs =
       const unavailableKey = isValuationDataPath(path) && input?.valuationSource !== undefined
         ? `${path}#${parseValuationSource(input.valuationSource) ?? input.valuationSource}`
         : path;
-      if (mode === 'qb') { /* Explicit QB mode never calls DM. */ }
+      if (mode === 'qb' || path === CFETS_TRADE_PATH) { /* Explicit QB mode or QB-only CFETS trade path never calls DM. */ }
       else if (dmTransportError) dmError = dmTransportError;
       else if (unavailable.has(unavailableKey)) dmError = unavailable.get(unavailableKey);
       else try {

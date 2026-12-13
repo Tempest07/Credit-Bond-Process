@@ -18,6 +18,19 @@ export function experienceScope(evidence) {
   ]);
 }
 
+export function issuerExperienceScope(evidence) {
+  const t = evidence.target;
+  return JSON.stringify([
+    Boolean(evidence.sample),
+    t.issuerName,
+    t.offeringType,
+    Boolean(t.profile?.perpetual),
+    Boolean(t.profile?.subordinated),
+    Boolean(t.profile?.structured),
+    Boolean(t.profile?.exercisable),
+  ]);
+}
+
 export async function ensureValuationSchema(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS valuation_user_state (
     user_id TEXT PRIMARY KEY,
@@ -115,15 +128,55 @@ export function createD1ValuationStore(db, userId) {
     async learning(evidence) {
       const data = (await readState()).data;
       const scope = experienceScope(evidence);
-      const scoped = data.experiences.filter((e) => e.scope === scope && e.status === "confirmed");
-      const reviewRequired = scoped.filter((e) => e.learningVersion !== 2).length;
-      const active = scoped.filter((e) => e.learningVersion === 2).slice(-8);
-      const confirmedFeedback = new Set(active.map((e) => e.feedbackId));
+      const issuerScope = issuerExperienceScope(evidence);
+      const isSample = Boolean(evidence.sample);
+      const runsById = new Map(data.runs.map((r) => [r.id, r]));
+      const resolveIssuerScope = (e) => e.issuerScope || (runsById.get(e.runId)?.evidence ? issuerExperienceScope(runsById.get(e.runId).evidence) : "");
+
+      const exactScoped = data.experiences.filter((e) => e.scope === scope && e.status === "confirmed");
+      const reviewRequired = exactScoped.filter((e) => e.learningVersion !== 2).length;
+      const exactActive = exactScoped.filter((e) => e.learningVersion === 2).map((e) => ({ ...e, _scopeLevel: "exact" }));
+
+      const issuerActive = data.experiences
+        .filter((e) =>
+          e.status === "confirmed"
+          && e.learningVersion === 2
+          && e.scope !== scope
+          && Boolean(e.sample) === isSample
+          && resolveIssuerScope(e) === issuerScope,
+        )
+        .map((e) => ({ ...e, _scopeLevel: "issuer" }));
+
+      const globalActive = isSample
+        ? []
+        : data.experiences
+          .filter((e) =>
+            e.status === "confirmed"
+            && e.learningVersion === 2
+            && !e.sample
+            && e.scopeLevel === "global"
+            && e.scope !== scope
+            && resolveIssuerScope(e) !== issuerScope,
+          )
+          .map((e) => ({ ...e, _scopeLevel: "global" }));
+
+      const combined = [...exactActive.slice(-5), ...issuerActive.slice(-4), ...globalActive.slice(-3)].slice(0, 8);
+      const confirmedFeedback = new Set(combined.map((e) => e.feedbackId));
       return {
         ...(reviewRequired ? { reviewRequired } : {}),
-        experiences: active.map((e) => ({ id: e.id, text: e.text, confirmedAt: e.updatedAt })),
+        experiences: combined.map((e) => ({
+          id: e.id,
+          text: e.text,
+          scopeLevel: e._scopeLevel,
+          confirmedAt: e.updatedAt,
+        })),
         cases: data.runs
-          .filter((r) => r.status === "complete" && experienceScope(r.evidence) === scope && r.feedback?.some((f) => confirmedFeedback.has(f.id)))
+          .filter((r) =>
+            r.status === "complete"
+            && Boolean(r.evidence?.sample) === isSample
+            && (experienceScope(r.evidence) === scope || issuerExperienceScope(r.evidence) === issuerScope)
+            && r.feedback?.some((f) => confirmedFeedback.has(f.id)),
+          )
           .slice(-3)
           .map((r) => ({
             id: r.id,
@@ -198,6 +251,7 @@ export function createD1ValuationStore(db, userId) {
           runId: run.id,
           feedbackId: feedback.id,
           scope: experienceScope(run.evidence),
+          issuerScope: issuerExperienceScope(run.evidence),
           issuerName: run.evidence.target.issuerName,
           sample: run.evidence.sample,
           text,

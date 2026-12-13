@@ -169,6 +169,25 @@ test("QB curve normalizes Chinese brackets/fullwidth plus without changing the e
   assert.equal((await ratingsCurvesFallback(curve, curveInput({ curveName: name }), qb)).length, 1);
 });
 
+test("QB curve retries cdcCurveDictNew with fullwidth plus when ASCII plus returns empty", async () => {
+  const name = "中债中短期票据收益率曲线(AA+)";
+  const qb = client((api, params) => {
+    if (api === "cdcCurveDictNew") {
+      return params.curveName === "中债中短期票据收益率曲线(AA＋)"
+        ? [dictionary({ curveName: "中债中短期票据收益率曲线(AA＋)", code: "CDC.CIB.NOTE.AA+" })]
+        : [];
+    }
+    return [node({ indexDesc: "中债中短期票据收益率曲线(AA＋)", periodY: 1, yield: 1.5233 })];
+  });
+  const rows = await ratingsCurvesFallback(curve, curveInput({ curveName: name }), qb);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].yield, 1.5233);
+  assert.deepEqual(
+    qb.calls.filter(c => c.api === "cdcCurveDictNew").map(c => c.params.curveName),
+    ["中债中短期票据收益率曲线(AA+)", "中债中短期票据收益率曲线(AA＋)"],
+  );
+});
+
 test("QB ratings clamps Feb 29 leap-day 1-year and 5-year lookbacks to Feb 28 and retains collected rows on capped bond rating pages", async () => {
   const leapClient = {
     calls: [], today: "2028-02-29", fetchedAt: "2028-02-29T05:00:00Z",

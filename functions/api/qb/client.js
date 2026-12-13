@@ -3,7 +3,7 @@ import { defaultEdgeCache, readQbEdgeCache, writeQbEdgeCache } from './edge-cach
 const ORIGIN = 'https://data-api.qeubee.cn';
 const PREFIX = '/sumscope/common/api/';
 const ALLOWED = new Set(['bondDimInfo', 'creditBondIssueInfo', 'issuerInfo', 'activeBondInfoByIssuer',
-  'bondRatingLatest', 'institutionRating', 'cdcBondValuation', 'csiBondValuation', 'cdcCurveDictNew', 'cdcYieldCurveHis', 'cdcYieldCurveYtd']);
+  'bondRatingLatest', 'institutionRating', 'cdcBondValuation', 'csiBondValuation', 'cdcCurveDictNew', 'cdcYieldCurveHis', 'cdcYieldCurveYtd', 'bondTradeDayCompositeCfes']);
 const MAX_BYTES = 1500000;
 
 export function createQbClient(env, { signal, deadline = Date.now() + 28000, edgeCache = defaultEdgeCache(), waitUntil } = {}) {

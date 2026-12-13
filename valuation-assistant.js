@@ -1,4 +1,4 @@
-import { dataProviderLabel } from './market-data-source.js?v=20261213v5545';
+import { dataProviderLabel } from './market-data-source.js?v=20261213v555';
 
 const API = './api/valuation/';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -45,15 +45,21 @@ function resultCard(r) {
   return `<article class="va-card"><div class="va-color"><div class="va-hero"><div><div>${escape(t.durationText)} ${r.comparables.length && r.comparables.every(c=>c.tenorBasis?.method==='none') && r.comparables.some(c=>Math.abs((e.candidates.find(b=>b.securityId===c.securityId)?.years ?? t.years)-t.years)>1e-8) ? '未调整期限参考' : '参考估值'}</div><strong class="va-rate">${r.center === null ? '暂无可靠建议' : rate(r.center)}</strong></div><div class="va-range"><span>参考区间</span><strong>${r.low === null ? '依据不足，未给区间' : `${rate(r.low)} — ${rate(r.high)}`}</strong></div></div><div class="va-profile"><span>${escape(e.target.profile?.bondClass || '')} · ${escape(e.target.venue || e.target.profile?.market)} · ${offering}</span><span>模型研判</span></div></div>
     <div class="va-summary">采用 ${r.comparables.length} 只 / ${e.candidates.length} 只可用券<span>${e.sample ? '演示数据' : escape(e.source)} · ${escape(e.valuationDate || '无可用日期')}</span></div>
     ${(e.warnings || []).length ? `<div class="va-notice">${e.warnings.map(escape).join('；')}</div>` : ''}<details><summary>可比券</summary>${table(e,r)}${e.excluded.length ? `<div class="va-text">${e.excluded.map(c => `${escape(c.shortName)}：${escape(c.reason)}`).join('<br>')}</div>` : ''}</details>
-    <details><summary>定价依据与调整</summary><div class="va-text"><ul>${r.reasons.map(s=>`<li>${escape(s)}</li>`).join('')}</ul>${r.comparables.map(c=>`<div class="va-adjust">${escape(e.candidates.find(b=>b.securityId===c.securityId)?.shortName)}：期限 ${c.tenorAdjustmentBp.toFixed(2)} bp，市场 ${c.marketAdjustmentBp.toFixed(2)} bp${adjustmentEvidenceText(c,e,t)}</div>`).join('')}${r.limitations.length ? `<ul>${r.limitations.map(s=>`<li>${escape(s)}</li>`).join('')}</ul>`:''}<div>${run.result.promptVersion === 'valuation-evidence-1' ? '已核验调整证据与计算；选券判断仍需复核，范围仅表示采用券的折算分歧。' : '历史结果仅核验引用和算术，未通过新版证据核验。'}</div></div></details>
+    <details><summary>定价依据与调整</summary><div class="va-text"><ul>${r.reasons.map(s=>`<li>${escape(s)}</li>`).join('')}</ul>${r.comparables.map(c=>`<div class="va-adjust">${escape(e.candidates.find(b=>b.securityId===c.securityId)?.shortName)}：期限 ${c.tenorAdjustmentBp.toFixed(2)} bp，市场 ${c.marketAdjustmentBp.toFixed(2)} bp${adjustmentEvidenceText(c,e,t)}</div>`).join('')}${r.limitations.length ? `<ul>${r.limitations.map(s=>`<li>${escape(s)}</li>`).join('')}</ul>`:''}<div>${['valuation-evidence-1','valuation-evidence-2'].includes(run.result.promptVersion) ? '已核验调整证据与计算；选券判断仍需复核，范围仅表示采用券的折算分歧。' : '历史结果仅核验引用和算术，未通过新版证据核验。'}</div></div></details>
     <details><summary>人工修正与学习</summary><div class="va-text va-feedback" data-target="${r.targetIndex}"><label>我的参考估值（%）<input data-field="yield" type="number" step="0.0001" min="0.0001" max="50" value="${escape(draft?.finalYield ?? r.center ?? '')}" ${pending?'disabled':''}></label><label>修正理由<textarea data-field="reason" rows="2" maxlength="2000" ${pending?'disabled':''} placeholder="说明选券或调整原因，模型会提出待确认经验">${escape(draft?.reason || '')}</textarea></label><button type="button" data-action="feedback" data-index="${r.targetIndex}" ${pending?'disabled':''}>保存修正</button></div></details></article>`;
 }
 function adjustmentEvidenceText(c,e,t) {
   const original=e.candidates.find(b=>b.securityId===c.securityId), basis=c.tenorBasis;
   if (!basis || !original) return '';
-  if (basis.method==='none') return `<div>未做期限折算：原券 ${original.years.toFixed(2)}Y，目标 ${t.years.toFixed(2)}Y</div>`;
-  if (basis.method==='curve') return `<div>${escape(e.curve?.name)} · ${escape(e.curve?.date)}：${[original.years,t.years].map(y=>`${y.toFixed(2)}Y ${rate(e.curve?.nodes.find(n=>Math.abs(n.years-y)<1e-8)?.rate)}`).join(' → ')}</div>`;
-  return `<div>期限斜率依据：${basis.securityIds.map(id=>{const b=e.candidates.find(b=>b.securityId===id);return b ? `${escape(b.shortName)} ${b.years.toFixed(2)}Y ${rate(b.rate)}` : escape(id);}).join('；')}</div>`;
+  let tenorHtml = '';
+  if (basis.method==='none') tenorHtml = `<div>未做期限折算：原券 ${original.years.toFixed(2)}Y，目标 ${t.years.toFixed(2)}Y</div>`;
+  else if (basis.method==='curve') tenorHtml = `<div>${escape(e.curve?.name)} · ${escape(e.curve?.date)}：${[original.years,t.years].map(y=>`${y.toFixed(2)}Y ${rate(e.curve?.nodes.find(n=>Math.abs(n.years-y)<1e-8)?.rate)}`).join(' → ')}</div>`;
+  else tenorHtml = `<div>期限斜率依据：${basis.securityIds.map(id=>{const b=e.candidates.find(b=>b.securityId===id);return b ? `${escape(b.shortName)} ${b.years.toFixed(2)}Y ${rate(b.rate)}` : escape(id);}).join('；')}</div>`;
+  let marketHtml = '';
+  if (c.marketBasis?.method==='observedPair' && c.marketAdjustmentBp !== 0 && Array.isArray(c.marketBasis.securityIds)) {
+    marketHtml = `<div>跨市场观测券对：${c.marketBasis.securityIds.map(id=>{const b=e.candidates.find(b=>b.securityId===id);return b ? `${escape(b.shortName)} ${b.years.toFixed(2)}Y ${rate(b.rate)}` : escape(id);}).join(' → ')}</div>`;
+  }
+  return tenorHtml + marketHtml;
 }
 function render() {
   const el = box(); if (!el) return;

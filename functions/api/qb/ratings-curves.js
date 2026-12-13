@@ -131,7 +131,10 @@ async function curveRows(input, client, end) {
   const terms = [...new Set(list(input.curveTermList).map(Number).filter(n => Number.isFinite(n) && n >= 0 && n <= 100))].slice(0, 20);
   const start = validDate(input.startDate) || offset(end, -7);
   if (!name || name.length > 200 || !terms.length || start > end || (Date.parse(end) - Date.parse(start)) / DAY > 31) return [];
-  const dict = await client.query("cdcCurveDictNew", { curveName: name, source: "CDC", curvePeriodType: "到期" });
+  let dict = await client.query("cdcCurveDictNew", { curveName: name, source: "CDC", curvePeriodType: "到期" });
+  if (!dict.length && name.includes("+")) {
+    dict = await client.query("cdcCurveDictNew", { curveName: name.replaceAll("+", "＋"), source: "CDC", curvePeriodType: "到期" });
+  }
   // sourceSub=1 is the yield-curve family. Repr/private/perpetual/overseas
   // families require their own entitled endpoint and must not cross this adapter.
   const matches = dict.filter(row => curveName(row.curveName) === curveName(name)

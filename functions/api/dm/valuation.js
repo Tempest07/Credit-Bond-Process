@@ -35,9 +35,11 @@ import {
 const BASIC_INFO_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/info";
 const OUTSTANDING_BONDS_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/outstanding-bonds";
 const YIELD_CURVE_PATH = "/dm-quant-func-service/api/v1/bond/yield-curve/data";
+const IMPLIED_RATING_PATH = "/dm-quant-func-service/api/v1/bond/analysis/implied-rating";
+const CFETS_TRADE_PATH = "/dm-quant-func-service/api/v1/bond/market-data/cfets-trade";
 const MAX_MARKET_DATA_SECURITIES = 60;
 const MARKET_DATA_BATCH_SIZE = VALUATION_BATCH_SIZE;
-const MAX_CURVE_TERMS = 12;
+const MAX_CURVE_TERMS = 15;
 const DURATION_SLOPE_BP_PER_YEAR = 5;
 const PRIMARY_DURATION_CLUSTER_MIN_ITEMS = 2;
 const MAX_DISPLAY_COMPARABLES = 5;
@@ -50,7 +52,7 @@ const CURVE_RESIDUAL_OUTLIER_MIN_DISTANCE = 0.05;
 const STANDARD_CURVE_TERMS = [0.25, 0.5, 0.75, 1, 2, 3, 4, 5, 7, 10, 15, 20, 30];
 const CHINABOND_CURVE_SOURCE = "18";
 const CURVE_TYPE_YTM = "1";
-const SUPPORTED_CHINABOND_MTN_CURVE_RATINGS = new Set(["AAA+", "AAA", "AAA-", "AA+", "AA", "AA-", "A+", "A", "A-"]);
+const SUPPORTED_CHINABOND_MTN_CURVE_RATINGS = new Set(["AAA+", "AAA", "AAA-", "AA+", "AA", "AA(2)", "AA-", "A+", "A", "A-"]);
 const PRIMARY_VALUATION_SOURCES = [VALUATION_SOURCE_CHINABOND, VALUATION_SOURCE_CSI];
 
 // Model evidence deliberately bypasses mechanical adjustment, weighting and the five-bond cluster.
@@ -90,17 +92,76 @@ export async function collectModelValuationEvidence(dm, input, { now = new Date(
     if (!v || v.basisFallback) { excluded.push({ shortName: c.shortName, reason: '所选估值日缺少匹配口径估值' }); continue; }
     candidates.push({ securityId: c.securityId, shortName: c.shortName, years: c.years, offeringType: c.offeringType, profile: c.profile, ...v });
   }
-  const rating = normalizeCurveRating(input.hiddenRating);
+  const inputRating = normalizeCurveRating(input.hiddenRating);
+  let rating = inputRating;
+  let ratingSource = inputRating ? 'input' : '';
   let curve = null;
   let curveWarning = rating ? '' : '缺少有效隐含评级，未请求评级曲线；不可使用主体评级替代';
+  if (!rating && actualDate && candidates.length) {
+    try {
+      const impRaw = await dm.post(IMPLIED_RATING_PATH, {
+        securityIdList: candidates.slice(0, 12).map(c => c.securityId),
+        startDate: offsetIsoDate(actualDate, -6),
+        endDate: actualDate,
+      });
+      const impRows = rowsFromDm(impRaw);
+      const inferred = [...new Set(
+        impRows
+          .map(r => normalizeCurveRating(pickFirstString(r, ['cbImpliedRating', 'cb_implied_rating', 'impliedRating', 'implied_rating'])))
+          .filter(Boolean),
+      )];
+      if (inferred.length === 1) {
+        rating = inferred[0];
+        ratingSource = 'candidates-implied-rating';
+        curveWarning = '';
+      } else if (inferred.length > 1) {
+        curveWarning = '存续债隐含评级不一致，未自动匹配评级曲线；不可使用主体评级替代';
+      }
+    } catch {
+      // Fail-open: never break evidence collection when implied-rating lookup is unavailable.
+    }
+  }
   if (rating && actualDate) {
     try {
       const raw = await lookupYieldCurveRows(dm, { impliedRating: rating, terms: [...targets.map(t => t.years), ...candidates.map(c => c.years)], valuationDate: actualDate });
       const rows = raw.rows.filter(r => pickFirstDateString(r, ['valuationDate','valuation_date']) === actualDate);
       const byTerm = curveRowsByTerm(rows, actualDate);
-      curve = { name: raw.curveName, date: actualDate, nodes: [...new Set([...targets.map(t => t.years), ...candidates.map(c => c.years)])].map(years => ({ years, rate: curveYieldForTerm(byTerm, years) })).filter(n => Number.isFinite(n.rate)) };
-    if (!curve.nodes.length) { curve = null; curveWarning = '所选估值日无可用曲线节点'; }
+      curve = {
+        name: raw.curveName,
+        date: actualDate,
+        impliedRating: rating,
+        ratingSource,
+        nodes: [...new Set([...targets.map(t => t.years), ...candidates.map(c => c.years)])].map(years => ({ years, rate: curveYieldForTerm(byTerm, years) })).filter(n => Number.isFinite(n.rate)),
+      };
+      if (!curve.nodes.length) { curve = null; curveWarning = '所选估值日无可用曲线节点'; }
     } catch { curveWarning = '评级曲线未取得，本次材料不含曲线'; }
+  }
+  const sourceInfo = dm.sourceInfo?.();
+  if (actualDate && (sourceInfo?.primary === 'QB' || sourceInfo?.fallback === 'QB')) {
+    const ibIds = candidates.filter(c => c.securityId.endsWith('.IB')).slice(0, 20).map(c => c.securityId);
+    if (ibIds.length) {
+      try {
+        const tradeRaw = await dm.post(CFETS_TRADE_PATH, { securityIdList: ibIds, date: actualDate });
+        const tradeByCode = new Map(
+          rowsFromDm(tradeRaw).map(r => [normalizeSecurityId(pickFirstString(r, ['securityId', 'security_id'])), r]),
+        );
+        for (const c of candidates) {
+          const t = tradeByCode.get(c.securityId);
+          if (!t) continue;
+          const tradeYield = c.profile.exercisable ? numberOrNull(t.tradeYte) : numberOrNull(t.tradeYtm);
+          if (!Number.isFinite(tradeYield) || tradeYield <= 0 || tradeYield > 50) continue;
+          c.recentTrade = {
+            date: pickFirstDateString(t, ['tradeDate']) || actualDate,
+            yield: round(tradeYield, 4),
+            yieldBasis: c.profile.exercisable ? '行权收益率' : '到期收益率',
+            ...(Number.isFinite(t.dealCount) ? { dealCount: t.dealCount } : {}),
+            source: 'QB / CFETS日度行情',
+          };
+        }
+      } catch {
+        // Fail-open: secondary trade signal is optional liquidity confirmation only.
+      }
+    }
   }
   return withDataSources({ source: 'DM bond/valuation/data', sample: false, collectedAt: now.toISOString(), requestedDate, valuationDate: actualDate,
     target, targets: targets.map(t => ({ ...t, candidateSecurityIds: candidates.filter(c => profilesAreComparable(t.profile, c.profile)).map(c => c.securityId) })),
@@ -888,6 +949,7 @@ function formatCurveTerm(value) {
 
 function chinaBondMtnCurveName(impliedRating) {
   const rating = normalizeCurveRating(impliedRating);
+  if (rating === "AA(2)") return "中债城投债收益率曲线(AA(2))";
   return rating ? `中债中短期票据收益率曲线(${rating})` : "";
 }
 
@@ -1404,10 +1466,21 @@ function comparableProfile(source = {}) {
     source.durationText,
     tenorText,
   ].filter(Boolean).join(" ").toUpperCase();
+  const shortNameCore = String(source.shortName || source.sec_short_name || source.secShortName || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[（(][^）)]*[）)]/g, "");
+  const exchangeMarket = marketFromText(text) === "exchange";
+  const shortNameIsExchangeTech = Boolean(
+    exchangeMarket
+    && shortNameCore
+    && !/(?:MTN|SCP|CP|PPN|PRN|ABS|ABN)/.test(shortNameCore)
+    && /(?:[GYV]?K\d{1,2}|\d{1,2}K)(?:[A-Z])?(?:\/[A-Z0-9]+)?$/.test(shortNameCore),
+  );
   return {
     bondClass: bondClassFromText(text),
     market: marketFromText(text),
-    exchangeTech: marketFromText(text) === "exchange" && /科创|科技创新|创新创业|双创/.test(text),
+    exchangeTech: exchangeMarket && (/科创|科技创新|创新创业|双创/.test(text) || shortNameIsExchangeTech),
     perpetual: textHasPerpetualTerms(text) || tenorLooksPerpetual(tenorText),
     subordinated: /次级|二级资本|资本补充|TLAC|清偿顺序|劣后/.test(text),
     structured: /ABS|ABN|资产支持|可转债|可交换|REIT|项目收益/.test(text),

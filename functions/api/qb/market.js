@@ -9,6 +9,7 @@ import {
 const MARKET = '/dm-quant-func-service/api/v1/bond/market-data/date';
 const COMPANY = '/dm-quant-func-service/api/v1/company/basic-info/info';
 const PRIMARY = '/dm-quant-func-service/api/v1/bond/primary/data';
+export const CFETS_TRADE_PATH = '/dm-quant-func-service/api/v1/bond/market-data/cfets-trade';
 const codePattern = /^\d{6,12}\.(IB|SH|SZ|BJ)$/;
 const compact = value => String(value || '').normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 const number = value => typeof value === 'number' && Number.isFinite(value) ? value
@@ -49,6 +50,7 @@ export async function marketFallback(path, input, client) {
     return rows;
   }
   if(path===PRIMARY) return primary(input,client);
+  if(path===CFETS_TRADE_PATH) return cfetsTrades(input,client);
   // No verified QB current two-sided quote or implied default-rate API is available.
   return null;
 }
@@ -376,6 +378,39 @@ async function primary(input,client){
     return matched;
   }));
   return perName.flat();
+}
+
+async function cfetsTrades(input, client) {
+  const codes = [...new Set(list(input.securityIdList).map(fullCode).filter(code => code.endsWith('.IB')))].slice(0, 20);
+  const targetDate = date(input.date || input.endDate) || client.today;
+  if (!codes.length || !targetDate || targetDate > client.today) return [];
+  const rows = await queryPaged(client, 'bondTradeDayCompositeCfes', { sec_code_par: codes.join(','), date: targetDate }, 50, 2);
+  const output = [];
+  for (const row of rows) {
+    const code = fullCode(row.sec_code_par);
+    const tradeDate = date(row.date);
+    if (!code || !codes.includes(code) || tradeDate !== targetDate) continue;
+    const ytm = number(row.wa_clo_yld_ytm) ?? number(row.ytm_by_clo_cl_prc) ?? number(row.yield_weighted);
+    const yte = number(row.wa_clo_yld_exrcs_yld) ?? number(row.yte_by_clo_cl_prc);
+    const dealCount = number(row.total_deal_count);
+    const dealVolume = number(row.total_deal_volume);
+    if (ytm === null && yte === null) continue;
+    const fieldMap = {};
+    if (ytm !== null) fieldMap.tradeYtm = 'wa_clo_yld_ytm/ytm_by_clo_cl_prc/yield_weighted';
+    if (yte !== null) fieldMap.tradeYte = 'wa_clo_yld_exrcs_yld/yte_by_clo_cl_prc';
+    if (dealCount !== null) fieldMap.dealCount = 'total_deal_count';
+    output.push({
+      securityId: code,
+      tradeDate,
+      ...(ytm !== null ? { tradeYtm: ytm } : {}),
+      ...(yte !== null ? { tradeYte: yte } : {}),
+      ...(dealCount !== null ? { dealCount } : {}),
+      ...(dealVolume !== null ? { dealVolume } : {}),
+      contributorId: typeof row.contributor_id === 'string' ? row.contributor_id : 'CFES',
+      _qb: meta(client, ['bondTradeDayCompositeCfes'], tradeDate, fieldMap),
+    });
+  }
+  return output;
 }
 
 async function queryPaged(client,api,params,pageSize,maxPages=5){

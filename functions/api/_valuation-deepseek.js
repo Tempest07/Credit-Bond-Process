@@ -70,15 +70,16 @@ export async function analyzeValuationWithDeepseek(evidence, learning, env, opti
       },
     };
   }
-  if (JSON.stringify({ evidence, learning }).length > 64000) {
+  const modelEvidence = compactEvidenceForModel(evidence);
+  if (JSON.stringify({ evidence: modelEvidence, learning }).length > 200000) {
     throw failure("DEEPSEEK_VALUATION_INPUT", 400, "本次估值材料超过上下文预算，请缩小候选范围后重试。");
   }
   const material = JSON.stringify({
-    evidence,
+    evidence: modelEvidence,
     learning,
     calculationEvidence: buildCalculationEvidence(evidence),
   });
-  if (material.length > 96000) {
+  if (material.length > 256000) {
     throw failure("DEEPSEEK_VALUATION_INPUT", 400, "本次估值材料及计算依据超过上下文预算。");
   }
 
@@ -134,7 +135,7 @@ export async function analyzeValuationWithDeepseek(evidence, learning, env, opti
       }
       messages.push(
         { role: "assistant", content: JSON.stringify(invoked.output) },
-        { role: "user", content: `请修正以下核验错误，只返回符合 JSON Schema 的完整 JSON：${safeErrors.join("；")}` },
+        { role: "user", content: `请修正以下核验错误（严格复用 calculationEvidence 中的精确 bp，逐券重算 adjustedYield、weight 之和=1.0、加权均值 center 及精确 min/max 区间），只返回符合 JSON Schema 的完整 JSON：${safeErrors.join("；")}` },
       );
     }
   }, timeoutMs, options.signal);
@@ -185,6 +186,19 @@ ${JSON.stringify(schema)}
     throw failure("DEEPSEEK_VALUATION_PROTOCOL", 502, "经验建议必须保留完整人工理由，不能改写修正含义。");
   }
   return proposal;
+}
+
+function compactEvidenceForModel(evidence) {
+  if (!evidence || typeof evidence !== "object") return evidence;
+  const { dataSources: _ds, ...rest } = evidence;
+  const candidates = Array.isArray(evidence.candidates)
+    ? evidence.candidates.map((c) => {
+      const { providerInfo: _pi, ...clean } = c || {};
+      return clean;
+    })
+    : [];
+  const excluded = Array.isArray(evidence.excluded) ? evidence.excluded.slice(0, 30) : [];
+  return { ...rest, candidates, excluded };
 }
 
 function buildValuationSystemPrompt() {

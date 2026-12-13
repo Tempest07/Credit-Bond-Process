@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { onRequest } from '../functions/api/valuation/[[path]].js';
 import { DEEPSEEK_VALUATION_ENDPOINT } from '../functions/api/_valuation-deepseek.js';
+import { createD1ValuationStore } from '../functions/api/_valuation-store.js';
+import { collectModelValuationEvidence, __test__ as dmValuationTest } from '../functions/api/dm/valuation.js';
 import { createValuationGatewayHandler } from '../tools/valuation-gateway.mjs';
 import { createLocalIssuanceGateway } from '../tools/serve-local-issuance-ai.mjs';
 import { VALUATION_PROMPT_VERSION } from '../valuation-model.js';
@@ -318,4 +320,78 @@ test('valuation and issuance share an inference lock while status remains readab
   assert.equal((await post('/v1/issuance-recognition', { request: {} })).status, 429, 'status must not release another request lock');
   release(); assert.equal((await running).status, 200);
   assert.equal((await post('/v1/issuance-recognition', { request: {} })).status, 200);
+});
+
+test('collectModelValuationEvidence maps AA(2) to urban-construction curve and backfills unanimous implied rating', async () => {
+  assert.equal(dmValuationTest.chinaBondMtnCurveName('AA(2)'), '中债城投债收益率曲线(AA(2))');
+  assert.equal(dmValuationTest.chinaBondMtnCurveName('AA+'), '中债中短期票据收益率曲线(AA+)');
+  assert.equal(dmValuationTest.comparableProfile({ shortName: '24铁工K7', venue: '上交所' }).exchangeTech, true);
+  assert.equal(dmValuationTest.comparableProfile({ shortName: '25CHNG3K', venue: '上交所' }).exchangeTech, true);
+  assert.equal(dmValuationTest.comparableProfile({ shortName: '26陕煤K1', venue: '上交所' }).exchangeTech, true);
+  assert.equal(dmValuationTest.comparableProfile({ shortName: '24苏交03', venue: '上交所' }).exchangeTech, false);
+  assert.equal(dmValuationTest.comparableProfile({ shortName: '24测试KY01', venue: '上交所' }).exchangeTech, false);
+
+  const bonds = [
+    { securityId: '102500001.IB', secShortName: '25城建MTN001', remainingTenor: '2.5Y', bondTypeDesc: '中期票据' },
+    { securityId: '102500002.IB', secShortName: '25城建MTN002', remainingTenor: '3.5Y', bondTypeDesc: '中期票据' },
+  ];
+  let requestedCurveName = '';
+  const dm = {
+    async post(path, body) {
+      if (path.endsWith('/outstanding-bonds') || path.endsWith('/info')) return bonds;
+      if (path.endsWith('/valuation/data')) {
+        return body.valuationSource === 1 ? bonds.map((b, i) => ({
+          ...b, valuationSource: '1', valuationDate: '2026-09-08', valuationType: '到期', valuationYield: 2.1 + i * 0.1, reliability: '推荐',
+        })) : [];
+      }
+      if (path.endsWith('/implied-rating')) {
+        return bonds.map(b => ({ securityId: b.securityId, cbImpliedRating: 'AA(2)' }));
+      }
+      if (path.endsWith('/yield-curve/data')) {
+        requestedCurveName = body.curveName;
+        return [
+          { curveChName: body.curveName, curveTerm: 2, curveType: '1', valuationDate: '2026-09-08', yield: 1.9 },
+          { curveChName: body.curveName, curveTerm: 3, curveType: '1', valuationDate: '2026-09-08', yield: 2.0 },
+          { curveChName: body.curveName, curveTerm: 4, curveType: '1', valuationDate: '2026-09-08', yield: 2.1 },
+        ];
+      }
+      throw new Error(`Unexpected path ${path}`);
+    },
+  };
+  const ev = await collectModelValuationEvidence(dm, {
+    issuerName: '测试城建有限公司', shortName: '26城建MTN003', durationText: '3Y', offeringType: '公募', venue: '银行间', hiddenRating: '',
+  }, { now: new Date('2026-09-09T09:00:00Z') });
+  assert.equal(requestedCurveName, '中债城投债收益率曲线(AA(2))');
+  assert.equal(ev.curve?.impliedRating, 'AA(2)');
+  assert.equal(ev.curve?.ratingSource, 'candidates-implied-rating');
+  assert.equal(ev.curve?.nodes.length, 3);
+});
+
+test('D1 valuation store retrieves 3-tier confirmed experiences across same-issuer tenors while isolating sample data', async t => {
+  const db = createTestD1(t);
+  const store = createD1ValuationStore(db, 'user-tiers');
+  const ev3y = { ...valuationSample(), sample: false };
+  ev3y.targets = [{ years: 3, hasExercise: false, durationText: '3Y' }];
+  const run = await store.addRun(ev3y, { experiences: [], cases: [] }, 'deepseek-flash');
+  await store.finishRun(run.id, { output: validOutputFor(ev3y) });
+  const { feedback } = await store.addFeedback(run.id, { targetIndex: 0, finalYield: 1.82, reason: '该主体优先看同市场中债推荐券' });
+  const exp = await store.addProposal(run, feedback, feedback.reason);
+  await store.setExperience(exp.id, { status: 'confirmed', text: feedback.reason, revision: 1 });
+
+  // Exact match (3Y) -> scopeLevel 'exact'
+  const exact = await store.learning(ev3y);
+  assert.equal(exact.experiences.length, 1);
+  assert.equal(exact.experiences[0].scopeLevel, 'exact');
+
+  // Cross-tenor same-issuer match (5Y) -> scopeLevel 'issuer'
+  const ev5y = structuredClone(ev3y);
+  ev5y.targets = [{ years: 5, hasExercise: false, durationText: '5Y' }];
+  const issuerMatch = await store.learning(ev5y);
+  assert.equal(issuerMatch.experiences.length, 1);
+  assert.equal(issuerMatch.experiences[0].scopeLevel, 'issuer');
+
+  // Sample mode stays strictly isolated
+  const evSample = structuredClone(ev3y);
+  evSample.sample = true;
+  assert.equal((await store.learning(evSample)).experiences.length, 0);
 });

@@ -254,3 +254,20 @@ test("proposeExperienceWithDeepseek disables thinking and enforces verbatim copy
     (error) => error.code === "DEEPSEEK_VALUATION_PROTOCOL" && error.status === 502,
   );
 });
+
+test("analyzeValuationWithDeepseek compacts verbose dataSources and providerInfo audit logs before budget check", async () => {
+  const evidence = valuationSample();
+  evidence.dataSources = { mode: "qb", events: Array.from({ length: 1200 }, (_, i) => ({ path: "/test", idx: i, fields: ["a", "b", "c", "d", "e"] })) };
+  evidence.candidates = evidence.candidates.map((c) => ({ ...c, providerInfo: { apiNames: ["cdcBondValuation"], fieldMap: { rate: "val_yield" } } }));
+  const expectedOutput = validOutputForSample(evidence);
+  let sentContent = "";
+  const result = await analyzeValuationWithDeepseek(evidence, { experiences: [], cases: [] }, baseEnv, {
+    fetchImpl: async (_url, init) => {
+      sentContent = JSON.parse(init.body).messages[1].content;
+      return completion(expectedOutput);
+    },
+  });
+  assert.equal(result.attempts, 1);
+  assert.equal(sentContent.includes('"dataSources"'), false);
+  assert.equal(sentContent.includes('"providerInfo"'), false);
+});
