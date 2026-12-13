@@ -89,7 +89,7 @@ test('empirical observedPair marketAdjustmentBp passes when backed by same-issue
   const aids = buildCalculationEvidence(e);
   const ib1Aid = aids.find(a => a.securityId === 'IB1');
   assert.equal(ib1Aid.curveSpreadBp, 15);
-  assert.equal(ib1Aid.marketOptions?.length, 2);
+  assert.equal(ib1Aid.marketOptions?.length, 1);
   assert.equal(ib1Aid.marketOptions[0].bp, -4);
   assert.deepEqual(ib1Aid.marketOptions[0].securityIds, ['IB2', 'EX1']);
 
@@ -204,4 +204,95 @@ test('hydrateValuationOutput computes exact arithmetic from Decision-First JSON 
   const explicitBad = structuredClone(hydrated);
   explicitBad.results[0].comparables[0].adjustedYield = 9.99;
   assert.match(validateValuationOutput(hydrateValuationOutput(explicitBad, e), e).errors.join(), /调整算术错误/);
+});
+
+test('observedPair forbids self-referential cancellation and >0.5Y cross-tenor pairs (Suzhou Guofa case)', () => {
+  const e = valuationSample();
+  e.target.issuerName = '苏州国发创业投资控股有限公司';
+  e.target.shortName = '26国发创业MTN001(科创债)';
+  e.target.offeringType = 'public';
+  e.target.profile = { bondClass: 'MTN', market: 'interbank', exchangeTech: false, perpetual: false, subordinated: false, structured: false, exercisable: false };
+  e.targets = [{ years: 3, durationText: '3Y', hasExercise: false, profile: { ...e.target.profile }, candidateSecurityIds: ['244815.SH', '243762.SH', '102484213.IB', '102483878.IB'] }];
+  const base = { ...e.candidates[0], offeringType: 'public', valuationDate: '2026-12-11', yieldBasis: '到期收益率' };
+  e.candidates = [
+    { ...base, securityId: '244815.SH', shortName: '26国创K1', years: 2.28, rate: 1.8813, profile: { bondClass: '公司债', market: 'exchange', exchangeTech: true, perpetual: false, subordinated: false, structured: false, exercisable: false } },
+    { ...base, securityId: '243762.SH', shortName: '25国创G1', years: 1.86, rate: 1.8112, profile: { bondClass: '公司债', market: 'exchange', exchangeTech: false, perpetual: false, subordinated: false, structured: false, exercisable: false } },
+    { ...base, securityId: '102484213.IB', shortName: '24国发创业MTN002', years: 0.78, rate: 1.5444, profile: { bondClass: 'MTN', market: 'interbank', exchangeTech: false, perpetual: false, subordinated: false, structured: false, exercisable: false } },
+    { ...base, securityId: '102483878.IB', shortName: '24国发创业MTN001', years: 0.71, rate: 1.5373, profile: { bondClass: 'MTN', market: 'interbank', exchangeTech: false, perpetual: false, subordinated: false, structured: false, exercisable: false } },
+  ];
+  e.curve = {
+    name: '中债中短期票据收益率曲线(AA)',
+    date: '2026-12-11',
+    nodes: [
+      { years: 0.71, rate: 1.5368 },
+      { years: 0.78, rate: 1.5464 },
+      { years: 1.86, rate: 1.7812 },
+      { years: 2.28, rate: 1.8372 },
+      { years: 3, rate: 1.9019 },
+    ],
+  };
+
+  const aids = buildCalculationEvidence(e);
+  for (const id of ['244815.SH', '243762.SH']) {
+    const aid = aids.find(a => a.securityId === id);
+    assert.equal(aid.marketOptions, undefined, `${id} must not pair with 0.78Y short bond or self-cancel`);
+    assert.equal(aid.shortEndForMediumTarget, undefined);
+  }
+  for (const id of ['102484213.IB', '102483878.IB']) {
+    const aid = aids.find(a => a.securityId === id);
+    assert.equal(aid.shortEndForMediumTarget, true);
+  }
+
+  // Self-cancelling pair ['244815.SH', '102484213.IB'] must be rejected
+  const selfCancel = hydrateValuationOutput({
+    results: [{
+      targetIndex: 0, analysis: 'test', abstain: false,
+      comparables: [{ securityId: '244815.SH', weight: 1, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'observedPair', securityIds: ['244815.SH', '102484213.IB'] }, rationale: 'bad' }],
+      excluded: [], reasons: ['bad'], limitations: [],
+    }],
+  }, e);
+  assert.match(validateValuationOutput(selfCancel, e).errors.join(), /市场调整/);
+
+  // Combined <1Y short-end weight > 15% (12% + 8% = 20%) must be rejected when medium anchors exist
+  const tooMuchShort = hydrateValuationOutput({
+    results: [{
+      targetIndex: 0, analysis: 'test', abstain: false,
+      comparables: [
+        { securityId: '244815.SH', weight: 0.45, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'none', securityIds: [] }, rationale: '2.28Y' },
+        { securityId: '243762.SH', weight: 0.35, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'none', securityIds: [] }, rationale: '1.86Y' },
+        { securityId: '102484213.IB', weight: 0.12, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'none', securityIds: [] }, rationale: '0.78Y' },
+        { securityId: '102483878.IB', weight: 0.08, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'none', securityIds: [] }, rationale: '0.71Y' },
+      ],
+      excluded: [], reasons: ['混合'], limitations: [],
+    }],
+  }, e);
+  assert.match(validateValuationOutput(tooMuchShort, e).errors.join(), /<1Y短端券合计权重不得超过15%/);
+
+  // Medium-term exchange anchors with <=15% short-end weight validate cleanly around 1.94%
+  const cleanMedium = hydrateValuationOutput({
+    results: [{
+      targetIndex: 0, analysis: '锚定2Y左右中端券，隔离<1Y短端', abstain: false,
+      comparables: [
+        { securityId: '244815.SH', weight: 0.55, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'none', securityIds: [] }, rationale: '2.28Y最近中端锚点' },
+        { securityId: '243762.SH', weight: 0.35, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'none', securityIds: [] }, rationale: '1.86Y中端锚点' },
+        { securityId: '102484213.IB', weight: 0.10, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'none', securityIds: [] }, rationale: '0.78Y低权辅助' },
+      ],
+      excluded: [], reasons: ['以中端交易所券为主锚按AA曲线折算至3Y'], limitations: ['主锚为交易所券，未做跨市场调整'],
+    }],
+  }, e);
+  assert.equal(validateValuationOutput(cleanMedium, e).ok, true);
+  assert.ok(cleanMedium.results[0].center >= 1.935 && cleanMedium.results[0].center <= 1.95);
+
+  // When NO medium-end anchor exists, <1Y bonds remain allowed
+  const shortOnly = structuredClone(e);
+  shortOnly.candidates = shortOnly.candidates.filter(c => c.years < 1);
+  shortOnly.targets[0].candidateSecurityIds = shortOnly.candidates.map(c => c.securityId);
+  const shortOnlyOut = hydrateValuationOutput({
+    results: [{
+      targetIndex: 0, analysis: '仅剩短端', abstain: false,
+      comparables: [{ securityId: '102484213.IB', weight: 1, tenorBasis: { method: 'curve', securityIds: [] }, marketBasis: { method: 'none', securityIds: [] }, rationale: '仅存短端券' }],
+      excluded: [], reasons: ['无中端存续债，以短端曲线外推'], limitations: ['仅存<1Y短端券'],
+    }],
+  }, shortOnly);
+  assert.equal(validateValuationOutput(shortOnlyOut, shortOnly).ok, true);
 });
