@@ -26,6 +26,7 @@ export const VALUATION_DECISION_SCHEMA = object({
     targetIndex: { type: 'integer' },
     analysis: text,
     abstain: { type: 'boolean' },
+    guidanceSpreadBp: { type: ['integer', 'null'], enum: [1, 2, null] },
     comparables: { type: 'array', items: object({
       securityId: text,
       weight: { type: 'number' },
@@ -68,9 +69,10 @@ export const VALUATION_FAST_SYSTEM = `你是资深中国信用债二级定价与
 4. 离群券剔除：单只券 curveSpreadBp 偏离同桶主簇中位数 >6bp（或同批次紧簇中单只孤立偏离 >=3bp、reliabilityWeight<1、sourceSpreadBp>=8bp、stale=true）时应坚决降权或归入 excluded。
 5. 流动性印证：若存在 recentTrade（CFETS 真实日度成交）且与估值贴近可适度加权，大幅背离则审慎降权并在 limitations 提示。
 6. 输出简洁：reasons 最多 3 条，limitations 最多 3 条。
+7. 综合定价加点（guidanceSpreadBp）：abstain=true 时填 null；正常估值时结合发行人隐含评级、主体评级、企业性质（央国企/城投/民企等）及存续债相对基准曲线的信用利差（curveSpreadBp），综合研判主体资质，严格只输出 1（资质好，默认综合定价=估值+1bp）或 2（资质相对偏弱/利差偏宽/中低评级，默认综合定价=估值+2bp）。
 
 【合规输出示例（仅示意结构）】
-{"results":[{"targetIndex":0,"analysis":"目标3.0Y银行间普通债。absGapYears最小为102500001.IB(2.8Y,absGap=0.2Y,cSprd=1.2bp)和102500002.IB(3.15Y,absGap=0.15Y,cSprd=1.5bp)，102200009.IB(cSprd=13bp)明显离群剔除。两券options均含curve，按距离分配0.45/0.55权重。","abstain":false,"comparables":[{"securityId":"102500002.IB","weight":0.55,"tenorBasis":{"method":"curve","securityIds":[]},"marketBasis":{"method":"none","securityIds":[]},"rationale":"距目标0.15Y最近，同市场中债推荐，按同日曲线折算"},{"securityId":"102500001.IB","weight":0.45,"tenorBasis":{"method":"curve","securityIds":[]},"marketBasis":{"method":"none","securityIds":[]},"rationale":"距目标0.20Y，同市场中债推荐，按同日曲线折算"}],"excluded":[{"securityId":"102200009.IB","reason":"曲线利差偏离主簇12bp，作离群剔除"}],"reasons":["采用同主体2只近端中债推荐券按同日曲线折算"],"limitations":[]}]}`;
+{"results":[{"targetIndex":0,"analysis":"目标3.0Y银行间普通债。absGapYears最小为102500001.IB(2.8Y,absGap=0.2Y,cSprd=1.2bp)和102500002.IB(3.15Y,absGap=0.15Y,cSprd=1.5bp)，102200009.IB(cSprd=13bp)明显离群剔除。两券options均含curve，按距离分配0.45/0.55权重。","abstain":false,"guidanceSpreadBp":1,"comparables":[{"securityId":"102500002.IB","weight":0.55,"tenorBasis":{"method":"curve","securityIds":[]},"marketBasis":{"method":"none","securityIds":[]},"rationale":"距目标0.15Y最近，同市场中债推荐，按同日曲线折算"},{"securityId":"102500001.IB","weight":0.45,"tenorBasis":{"method":"curve","securityIds":[]},"marketBasis":{"method":"none","securityIds":[]},"rationale":"距目标0.20Y，同市场中债推荐，按同日曲线折算"}],"excluded":[{"securityId":"102200009.IB","reason":"曲线利差偏离主簇12bp，作离群剔除"}],"reasons":["采用同主体2只近端中债推荐券按同日曲线折算"],"limitations":[]}]}`;
 export const EXPERIENCE_SCHEMA = object({ proposal: text });
 export const VALUATION_SYSTEM = `你是资深中国信用债二级定价与估值研判助手，输出中文和严格符合 JSON Schema 的单一 JSON 对象，不执行交易。
 
@@ -157,7 +159,11 @@ export function validateValuationOutput(output, evidence) {
     }
     if (r.center === null) {
       if (r.low !== null || r.high !== null || r.comparables.length) errors.push('拒绝估值时不能附带价格');
+      if (r.guidanceSpreadBp !== undefined && r.guidanceSpreadBp !== null) errors.push('拒绝估值时综合定价加点须为null');
     } else {
+      if (r.guidanceSpreadBp !== undefined && r.guidanceSpreadBp !== 1 && r.guidanceSpreadBp !== 2) {
+        errors.push('综合定价加点仅允许为1bp或2bp');
+      }
       if (targetHasMediumAnchor(evidence, target) && shortEndWeight > 0.1501) {
         errors.push(`目标期限>=2Y且同主体存在中端存续债时，<1Y短端券合计权重不得超过15%（当前合计${(shortEndWeight * 100).toFixed(1)}%），请以中端存续债为主锚`);
       }
@@ -242,6 +248,30 @@ function expectedTenorAdjustmentBp(basis, original, target, evidence) {
   return NaN;
 }
 
+export function inferGuidanceSpreadBp(evidence, comparables = []) {
+  const norm = v => String(v || '').trim().toUpperCase().replace(/＋/g, '+').replace(/－/g, '-');
+  const hiddenRating = norm(evidence?.target?.hiddenRating || evidence?.curve?.impliedRating);
+  const subjectRating = norm(evidence?.target?.subjectRating);
+  const byId = new Map((evidence?.candidates || []).map(c => [c.securityId, c]));
+  const spreads = (Array.isArray(comparables) && comparables.length ? comparables : (evidence?.candidates || []))
+    .map(item => {
+      const orig = item?.securityId ? (byId.get(item.securityId) || item) : null;
+      if (!orig || !Number.isFinite(orig.rate)) return NaN;
+      const nodeRate = curveNodeRate(evidence?.curve, orig.valuationDate, orig.years);
+      return Number.isFinite(nodeRate) ? (orig.rate - nodeRate) * 100 : NaN;
+    })
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b);
+  const medianSpread = spreads.length ? spreads[Math.floor(spreads.length / 2)] : NaN;
+  if (['AAA+', 'AAA', 'AAA-', 'AA+'].includes(hiddenRating)) {
+    return (!Number.isFinite(medianSpread) || medianSpread <= 25) ? 1 : 2;
+  }
+  if (!hiddenRating && subjectRating === 'AAA' && (!Number.isFinite(medianSpread) || medianSpread <= 15)) {
+    return 1;
+  }
+  return 2;
+}
+
 export function hydrateValuationOutput(rawOutput, evidence) {
   if (!rawOutput || typeof rawOutput !== 'object' || !Array.isArray(rawOutput.results)) return rawOutput;
   const candidatesById = new Map((evidence?.candidates || []).map(c => [c.securityId, c]));
@@ -262,6 +292,7 @@ export function hydrateValuationOutput(rawOutput, evidence) {
         center: null,
         low: null,
         high: null,
+        guidanceSpreadBp: null,
         reasons: r.reasons,
         limitations: r.limitations,
         comparables: comps,
@@ -319,6 +350,9 @@ export function hydrateValuationOutput(rawOutput, evidence) {
       center,
       low,
       high,
+      guidanceSpreadBp: r.guidanceSpreadBp !== undefined
+        ? r.guidanceSpreadBp
+        : inferGuidanceSpreadBp(evidence, hydratedComps),
       reasons: r.reasons,
       limitations: r.limitations,
       comparables: hydratedComps,

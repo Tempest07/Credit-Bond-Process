@@ -1,42 +1,125 @@
-#experimentalValuationAssist.va-assistant{display:block;background:#fff;padding:0;border:1px solid #dbe7e8;border-radius:12px;overflow:hidden;font-size:14px;color:#203b43}
+#valuationAssist.va-assistant,
+#experimentalValuationAssist.va-assistant{display:block;background:#fffefa;padding:0 0 14px;margin-top:20px;margin-bottom:24px;border:1px solid #e8dfce;border-radius:18px;overflow:hidden;font-size:14px;color:#302c25;box-shadow:0 8px 28px #302c2508}
+#valuationAssist.va-assistant[hidden],
 #experimentalValuationAssist.va-assistant[hidden]{display:none}
-.va-assistant .va-header,.va-assistant .va-actions,.va-assistant .va-profile,.va-assistant .va-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.va-assistant .va-header{padding:16px 20px;border-bottom:1px solid #dbe7e8}.va-assistant .va-header strong{font-size:16px}.va-assistant .va-header span{color:#60757b}
-.va-assistant .va-actions{justify-content:flex-start;padding:12px 20px}.va-assistant label{display:grid;gap:7px;font-size:14px}.va-assistant .va-actions label{display:flex;align-items:center;flex-wrap:wrap}
-.va-assistant button,.va-assistant select,.va-assistant input,.va-assistant textarea{font:inherit;border:1px solid #cbdcdd;border-radius:6px;padding:8px 12px;background:#fff;color:#203b43;max-width:100%}.va-assistant button{cursor:pointer}.va-assistant button:disabled{opacity:.5;cursor:default}.va-assistant button[data-action=analyze]{background:#116b70;color:#fff;border-color:#116b70}
-.va-assistant .va-notice,.va-assistant .va-message,.va-assistant .va-run-meta{padding:6px 20px;color:#60757b;overflow-wrap:anywhere}.va-assistant .va-message:empty{display:none}
-.va-assistant .va-card{margin-top:12px;border-top:1px solid #dbe7e8}.va-assistant .va-color{background:#f0f7f6;padding:24px 20px 18px}.va-assistant .va-hero{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}.va-assistant .va-rate{display:block;font-size:36px;font-weight:500;color:#096b72;line-height:1.3;font-variant-numeric:tabular-nums}.va-assistant .va-range{display:grid;gap:8px;text-align:right}.va-assistant .va-range span{color:#60757b}.va-assistant .va-range strong{font-size:18px;font-weight:500}.va-assistant .va-profile{margin-top:18px}.va-assistant .va-profile>span:last-child{background:#dfefeb;color:#096b72;padding:3px 9px;border-radius:5px}
-.va-assistant .va-summary{padding:12px 20px}.va-assistant .va-summary span{color:#60757b}.va-assistant details{border-top:1px solid #dbe7e8}.va-assistant summary{cursor:pointer;padding:14px 20px;min-height:44px;font-weight:500}.va-assistant .va-text{padding:0 20px 16px;line-height:1.7;overflow-wrap:anywhere}.va-assistant .va-text ul{padding-left:20px}.va-assistant .va-adjust{padding:5px 0}.va-assistant .va-feedback{display:grid;gap:12px}.va-assistant textarea{width:100%;resize:vertical}.va-assistant .va-feedback button{justify-self:start}
-.va-assistant .va-table{overflow-x:auto;padding:0 20px 14px}.va-assistant table{width:100%;border-collapse:collapse;font-size:14px}.va-assistant td,.va-assistant th{padding:10px;border-bottom:1px solid #e3ebec;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.va-assistant td:first-child,.va-assistant th:first-child{text-align:left;white-space:normal;min-width:150px}.va-assistant th{font-weight:500;background:#f3f8f8}.va-assistant td span{display:block;color:#60757b;margin-top:4px;font-size:12px}.va-assistant .va-reason td{white-space:normal;color:#60757b}.va-assistant .va-history-row{display:block;width:100%;text-align:left;margin-bottom:8px}.va-assistant .va-experience{padding:12px 0}.va-assistant .va-experience .va-actions{padding:8px 0}.va-assistant .va-experience textarea{margin-top:8px}
-@media(max-width:600px){.va-assistant .va-range{text-align:left}.va-assistant .va-rate{font-size:30px}.va-assistant .va-actions{align-items:stretch}.va-assistant .va-actions select{width:100%}}
 
-#experimentalValuationAssist.va-assistant{margin-top:28px;margin-bottom:28px}
+.va-assistant .va-header,
+.va-assistant .va-actions,
+.va-assistant .va-profile,
+.va-assistant .va-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 
-/* Approved 03: warm charcoal and champagne, with separate disclosure cards. */
-#experimentalValuationAssist.va-assistant{background:#fffefa;color:#302c25;border-color:#e8dfce;border-radius:18px;padding-bottom:14px;box-shadow:0 8px 28px #302c2508}
-.va-assistant .va-header{background:#211f1b;color:#f1e7d2;border-color:#39342a;padding:20px}
-.va-assistant .va-header strong{display:flex;align-items:center;gap:9px;font:600 16px/1.5 Arial,"Microsoft YaHei",sans-serif}
-.va-assistant .va-beta-label{font-size:10px;font-weight:500;letter-spacing:.05em;color:#dac18e;border:1px solid #726044;border-radius:5px;padding:2px 6px}
-.va-assistant .va-header .va-model-mark{color:#dac18e;border:1px solid #726044;border-radius:7px;padding:6px 10px;font-size:11px;letter-spacing:.04em;background:linear-gradient(125deg,#c4aa7618,transparent)}
-.va-model-mark::before{content:"◇";margin-right:7px}
-.va-assistant .va-actions{padding:18px 20px;gap:10px}
-.va-assistant button,.va-assistant input,.va-assistant textarea{border-color:#e0d6c3;color:#302c25;background:#fffefa;border-radius:8px}
-.va-assistant button[data-action=analyze]{background:#c4aa76;border-color:#c4aa76;color:#211f1b;font-weight:600}
-.va-assistant .va-notice,.va-assistant .va-message,.va-assistant .va-run-meta,.va-assistant .va-summary span{color:#827664}
-.va-assistant .va-card{border-color:#e8dfce;margin-top:14px;padding-bottom:4px}
-.va-assistant .va-color{background:#302c25;color:#e9dfcc;padding:24px 20px}
-.va-assistant .va-rate{color:#e4c995}.va-assistant .va-range span{color:#c9bfa9}
-.va-assistant .va-profile>span:last-child{color:#e4c995;border:1px solid #726044;background:#ffffff08;border-radius:5px}
+.va-assistant .va-header{background:#211f1b;color:#f1e7d2;border-bottom:1px solid #39342a;padding:16px 20px}
+.va-assistant .va-header strong{display:flex;align-items:center;gap:9px;font:600 16px/1.4 Arial,"Microsoft YaHei","PingFang SC",sans-serif;color:#f4ebd8}
+.va-assistant .va-ai-badge{display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;letter-spacing:.06em;line-height:1;color:#211f1b;background:#c4aa76;border-radius:5px;padding:3px 7px}
+.va-assistant .va-header-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.va-assistant .va-header .va-model-mark{color:#dac18e;border:1px solid #726044;border-radius:7px;padding:4px 9px;font-size:11px;letter-spacing:.04em;background:linear-gradient(125deg,#c4aa7618,transparent)}
+.va-model-mark::before{content:"◇";margin-right:6px}
+.va-assistant .va-head-btn{font:inherit;font-size:12px;font-weight:500;padding:5px 10px;border:1px solid #594c37;border-radius:7px;background:#2b2721;color:#ebd9b4;cursor:pointer;transition:background .15s,border-color .15s}
+.va-assistant .va-head-btn:hover:not(:disabled){background:#3a342a;border-color:#c4aa76}
+.va-assistant .va-head-btn:disabled{opacity:.48;cursor:default}
+
+.va-assistant .va-actions{justify-content:flex-start;padding:12px 20px;gap:10px}
+.va-assistant label{display:grid;gap:7px;font-size:14px}
+.va-assistant button,
+.va-assistant select,
+.va-assistant input,
+.va-assistant textarea{font:inherit;border:1px solid #e0d6c3;border-radius:8px;padding:8px 12px;background:#fffefa;color:#302c25;max-width:100%}
+.va-assistant button{cursor:pointer}
+.va-assistant button:disabled{opacity:.5;cursor:default}
+
+.va-assistant .va-notice,
+.va-assistant .va-message,
+.va-assistant .va-run-meta{padding:10px 20px 4px;color:#827664;overflow-wrap:anywhere}
+.va-assistant .va-message:empty{display:none}
+
+.va-assistant .va-card{margin-top:0;border-top:1px solid #e8dfce;padding-bottom:4px}
+.va-assistant .va-card + .va-card{margin-top:14px}
+.va-assistant .va-color{background:#302c25;color:#e9dfcc;padding:22px 20px 18px}
+.va-assistant .va-hero{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}
+.va-assistant .va-rate{display:block;font-size:36px;font-weight:500;color:#e4c995;line-height:1.25;font-variant-numeric:tabular-nums}
+.va-assistant .va-range{display:grid;gap:6px;text-align:right}
+.va-assistant .va-range span{color:#c9bfa9}
+.va-assistant .va-range strong{font-size:18px;font-weight:500;font-variant-numeric:tabular-nums}
+.va-assistant .va-profile{margin-top:16px}
+.va-assistant .va-profile-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.va-assistant .va-tag{color:#e4c995;border:1px solid #726044;background:#ffffff08;border-radius:5px;padding:3px 9px;font-size:12px}
+.va-assistant .va-sync-pill{display:inline-flex;align-items:center;border-radius:5px;padding:3px 9px;font-size:12px;font-weight:500}
+.va-assistant .va-sync-pill.is-synced{background:#c4aa7626;color:#f0dab0;border:1px solid #a88f5d}
+.va-assistant .va-sync-pill.is-manual{background:#ffffff12;color:#d6cdbd;border:1px solid #6b6356}
+.va-assistant .va-apply-btn{padding:3px 10px;border-radius:5px;border:1px solid #c4aa76;background:#c4aa76;color:#211f1b;font-size:12px;font-weight:600;line-height:1.4}
+.va-assistant .va-apply-btn:hover{background:#d4bc8c;border-color:#d4bc8c}
+
+.va-assistant .va-loading .va-color{padding:20px}
+.va-assistant .va-loading-row{display:flex;align-items:center;gap:10px;color:#e9dfcc;font-size:14px}
+.va-assistant .va-pulse{width:9px;height:9px;border-radius:999px;background:#e4c995;box-shadow:0 0 0 0 #e4c99580;animation:va-pulse-ring 1.4s ease-out infinite}
+@keyframes va-pulse-ring{0%{box-shadow:0 0 0 0 #e4c99580}70%{box-shadow:0 0 0 8px #e4c99500}100%{box-shadow:0 0 0 0 #e4c99500}}
+
+.va-assistant .va-summary{padding:12px 20px}
+.va-assistant .va-summary span{color:#827664}
+
 .va-assistant details{margin:10px 16px;border:1px solid #e8dfce;border-radius:11px;background:#fffdf8;overflow:hidden}
-.va-assistant summary{display:flex;align-items:center;gap:12px;padding:16px;min-height:54px;list-style:none;color:#403729;font-size:14px;font-weight:600;transition:background .18s}
+.va-assistant summary{display:flex;align-items:center;gap:12px;padding:15px 16px;min-height:50px;list-style:none;color:#403729;font-size:14px;font-weight:600;cursor:pointer;transition:background .18s}
 .va-assistant summary::-webkit-details-marker{display:none}
 .va-assistant summary::before{content:"";width:4px;height:16px;background:#c4aa76;border-radius:3px;flex-shrink:0}
 .va-assistant summary::after{content:"";width:7px;height:7px;border-right:1.5px solid #96805a;border-bottom:1.5px solid #96805a;transform:rotate(45deg);margin-left:auto;transition:transform .18s}
-.va-assistant summary:hover{background:#f6f0e5}.va-assistant summary:focus-visible{outline:2px solid #96805a;outline-offset:-3px}
+.va-assistant summary:hover{background:#f6f0e5}
+.va-assistant summary:focus-visible{outline:2px solid #96805a;outline-offset:-3px}
 .va-assistant details[open]>summary{background:#f5efe3;border-bottom:1px solid #e8dfce}
 .va-assistant details[open]>summary::after{transform:rotate(225deg)}
-.va-assistant .va-table{padding:12px 14px 16px}.va-assistant th{background:#f5efe3;color:#6c5b3c}
-.va-assistant td,.va-assistant th{border-color:#e8dfce}.va-assistant td span,.va-assistant .va-reason td{color:#827664}
-.va-assistant .va-text{padding:16px;line-height:1.8}.va-assistant .va-text p{margin:0 0 12px}
+
+.va-assistant .va-table{overflow-x:auto;padding:10px 14px 16px}
+.va-assistant .va-table-toolbar{display:flex;justify-content:flex-end;margin-bottom:8px}
+.va-assistant .va-reason-all-btn{padding:4px 10px;border:1px solid #dfd4bf;border-radius:6px;background:#fffdf8;color:#6c5b3c;font-size:12px;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s}
+.va-assistant .va-reason-all-btn:hover{background:#f5efe3;border-color:#c4aa76}
+
+.va-assistant table{width:100%;border-collapse:collapse;font-size:13px}
+.va-assistant td,
+.va-assistant th{padding:10px 8px;border-bottom:1px solid #e8dfce;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;vertical-align:top}
+.va-assistant td:first-child,
+.va-assistant th:first-child{text-align:left;white-space:normal;min-width:136px}
+.va-assistant th{font-weight:600;background:#f5efe3;color:#6c5b3c;font-size:12px}
+.va-assistant td span{display:block;color:#827664;margin-top:3px;font-size:12px}
+.va-assistant td .va-adjusted{color:#7a6238;font-weight:500;font-size:11.5px;margin-top:3px}
+.va-assistant .va-bond-name{display:flex;align-items:center;gap:6px;font-weight:500;color:#302c25}
+
+.va-assistant tr.va-comp-row.has-reason{cursor:pointer;transition:background .15s}
+.va-assistant tr.va-comp-row.has-reason:hover{background:#faf4e8}
+.va-assistant tr.va-comp-row.has-reason:focus-visible{outline:2px solid #96805a;outline-offset:-2px}
+.va-assistant tr.va-comp-row.is-expanded{background:#faf4e8}
+.va-assistant tr.va-comp-row.is-expanded td{border-bottom-color:transparent}
+.va-assistant .va-row-chevron{display:inline-block;width:6px;height:6px;margin-top:0;flex-shrink:0;border-right:1.5px solid #96805a;border-bottom:1.5px solid #96805a;transform:rotate(-45deg);transition:transform .16s}
+.va-assistant tr.va-comp-row.is-expanded .va-row-chevron{transform:rotate(45deg)}
+
+.va-assistant tr.va-reason[hidden]{display:none}
+.va-assistant tr.va-reason td{white-space:normal;text-align:left;color:#665c4d;background:#faf6ee;border-left:3px solid #c4aa76;padding:9px 12px 11px;font-size:12.5px;line-height:1.65}
+
+.va-assistant .va-text{padding:16px;line-height:1.8;overflow-wrap:anywhere}
+.va-assistant .va-text ul{padding-left:20px;margin:0 0 10px}
+.va-assistant .va-text p{margin:0 0 12px}
 .va-assistant .va-adjust{padding:10px 12px;margin:8px 0;background:#f6f1e7;border-radius:7px}
-@media(prefers-reduced-motion:reduce){.va-assistant summary,.va-assistant summary::after{transition:none}}
+.va-assistant .va-feedback{display:grid;gap:12px}
+.va-assistant textarea{width:100%;resize:vertical}
+.va-assistant .va-feedback button{justify-self:start;background:#c4aa76;border-color:#c4aa76;color:#211f1b;font-weight:600}
+.va-assistant .va-history-row{display:block;width:100%;text-align:left;margin-bottom:8px}
+.va-assistant .va-experience{padding:12px 0}
+.va-assistant .va-experience .va-actions{padding:8px 0}
+.va-assistant .va-experience textarea{margin-top:8px}
+
+/* Market valuation input AI badge and restore control in #projectPricingRows */
+.pricing-field-label .pricing-label-row{display:flex;align-items:center;gap:6px;min-height:20px;flex-wrap:wrap}
+.pricing-ai-badge{display:inline-flex;align-items:center;justify-content:center;padding:1px 6px;border-radius:4px;background:#211f1b;color:#e4c995;border:1px solid #726044;font-size:11px;font-weight:700;letter-spacing:.05em;line-height:1.4}
+.pricing-field-label.is-ai-filled input{border-color:#c4aa76;background:#fffdf8}
+.pricing-field-label.is-ai-filled input:focus{border-color:#96805a;box-shadow:0 0 0 3px #c4aa7624}
+.pricing-ai-restore{margin-left:auto;padding:1px 7px;border:1px solid #dccba9;border-radius:5px;background:#fffdf8;color:#7a6238;font-size:11px;font-weight:500;line-height:1.5;cursor:pointer;transition:background .15s,border-color .15s}
+.pricing-ai-restore:hover{background:#f5efe3;border-color:#c4aa76}
+
+@media(max-width:600px){
+  .va-assistant .va-range{text-align:left}
+  .va-assistant .va-rate{font-size:30px}
+}
+@media(prefers-reduced-motion:reduce){
+  .va-assistant summary,
+  .va-assistant summary::after,
+  .va-assistant .va-row-chevron,
+  .va-assistant .va-pulse{transition:none;animation:none}
+}

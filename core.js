@@ -1,4 +1,4 @@
-import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261213v5552";
+import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261213v5553";
 
 export const DEFAULT_STATE = {
   version: 5,
@@ -329,11 +329,22 @@ export function replaceProjectWithDmLookup(currentProject = {}, dmPatch = {}) {
 
   next.tranchePricing = issueNames.map((shortName, index) => {
     const preserved = priorPricing.get(normalizeDmIssueName(shortName)) || {};
+    const marketValuation = numberOrNull(preserved.marketValuation);
+    const aiValuation = numberOrNull(preserved.aiValuation);
+    const aiGuidanceSpreadBp = [1, 2].includes(Number(preserved.aiGuidanceSpreadBp))
+      ? Number(preserved.aiGuidanceSpreadBp)
+      : null;
+    const aiGuidancePrice = numberOrNull(preserved.aiGuidancePrice);
     return {
       shortName,
       durationText: next.durationParts?.[index] || "",
-      marketValuation: numberOrNull(preserved.marketValuation),
+      marketValuation,
+      ...(preserved.marketValuationSource ? { marketValuationSource: preserved.marketValuationSource } : {}),
+      ...(aiValuation !== null ? { aiValuation } : {}),
       guidancePrice: numberOrNull(preserved.guidancePrice),
+      ...(preserved.guidancePriceSource ? { guidancePriceSource: preserved.guidancePriceSource } : {}),
+      ...(aiGuidanceSpreadBp !== null ? { aiGuidanceSpreadBp } : {}),
+      ...(aiGuidancePrice !== null ? { aiGuidancePrice } : {}),
     };
   });
   next.valuations = next.tranchePricing.map((row) => row.marketValuation);
@@ -361,7 +372,14 @@ function dmPricingByIssueName(project = {}) {
     if (!shortName) continue;
     result.set(normalizeDmIssueName(shortName), {
       marketValuation: rows[index]?.marketValuation ?? valuations[index] ?? (index === 0 ? project.valuation : null),
+      marketValuationSource: rows[index]?.marketValuationSource || "",
+      aiValuation: numberOrNull(rows[index]?.aiValuation),
       guidancePrice: rows[index]?.guidancePrice ?? guidancePrices[index] ?? (index === 0 ? project.guidancePrice : null),
+      guidancePriceSource: rows[index]?.guidancePriceSource || "",
+      aiGuidanceSpreadBp: [1, 2].includes(Number(rows[index]?.aiGuidanceSpreadBp))
+        ? Number(rows[index].aiGuidanceSpreadBp)
+        : null,
+      aiGuidancePrice: numberOrNull(rows[index]?.aiGuidancePrice),
     });
   }
   return result;
@@ -2198,6 +2216,22 @@ function round(value, digits) {
 export function formatNumber(value) {
   if (!Number.isFinite(Number(value))) return "";
   return Number(value).toFixed(4).replace(/\.?0+$/, "");
+}
+
+export function roundValuationThreeFour(value) {
+  const num = numberOrNull(value);
+  if (!Number.isFinite(num)) return null;
+  const tenThousandths = Math.round(num * 10000);
+  const rem = ((tenThousandths % 100) + 100) % 100;
+  const bp = Math.floor(tenThousandths / 100) + (rem >= 40 ? 1 : 0);
+  return round(bp / 100, 2);
+}
+
+export function computeDefaultGuidancePrice(valuation, spreadBp) {
+  const base = numberOrNull(valuation);
+  const bp = Number(spreadBp);
+  if (!Number.isFinite(base) || ![1, 2].includes(bp)) return null;
+  return round(base + bp / 100, 2);
 }
 
 export function formatProjectValuationSummary(project = {}) {

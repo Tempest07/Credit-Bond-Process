@@ -37,7 +37,7 @@ export async function onRequest(context) {
       // Do not accept browser-supplied identity, evidence, sample flag, model or historical results.
       if (action === 'analyze') {
         const target = {};
-        for (const k of ['issuerName', 'societyCode', 'shortName', 'fullName', 'durationText', 'offeringType', 'venue', 'hiddenRating']) {
+        for (const k of ['issuerName', 'societyCode', 'shortName', 'fullName', 'durationText', 'offeringType', 'venue', 'hiddenRating', 'subjectRating', 'enterpriseType']) {
           const value = input.target?.[k] ?? '';
           if (typeof value !== 'string' || value.length > 300) throw new Error();
           target[k] = value.trim();

@@ -1,4 +1,4 @@
-import { dataProviderLabel } from './market-data-source.js?v=20261213v5552';
+import { dataProviderLabel } from './market-data-source.js?v=20261213v5553';
 
 const CODE = /^\d{6,12}\.(?:IB|SH|SZ|BJ)$/;
 const nameKey = value => String(value || '').normalize('NFKC').replace(/\s+/g, '').toUpperCase();

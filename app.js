@@ -1,24 +1,29 @@
-import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261213v5552';
-import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261213v5552';
-import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261213v5552';
-import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261213v5552';
-import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261213v5552';
-import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261213v5552';
-import { updateModelValuationAssist, resetModelValuationAssist } from './valuation-assistant.js?v=20261213v5552';
-import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261213v5552';
-import { normalizeLookupPayload } from './bond-identity.js?v=20261213v5552';
-import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261213v5552';
-import { createProjectTargetNotes } from './project-target-note.js?v=20261213v5552';
-import { createProjectOfrActions } from './project-ofr-ui.js?v=20261213v5552';
-import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261213v5552';
-import { projectIntakeCutoff } from './project-intake-ai.js?v=20261213v5552';
-import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261213v5552';
-import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261213v5552';
-import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261213v5552';
-import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261213v5552';
-import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261213v5552';
-import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261213v5552';
-import { initDataSourceControl } from './data-source-control.js?v=20261213v5552';
+import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261213v5553';
+import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261213v5553';
+import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261213v5553';
+import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261213v5553';
+import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261213v5553';
+import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261213v5553';
+import {
+  configureModelValuationAssist,
+  updateModelValuationAssist,
+  resetModelValuationAssist,
+  refreshModelValuationUi,
+} from './valuation-assistant.js?v=20261213v5553';
+import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261213v5553';
+import { normalizeLookupPayload } from './bond-identity.js?v=20261213v5553';
+import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261213v5553';
+import { createProjectTargetNotes } from './project-target-note.js?v=20261213v5553';
+import { createProjectOfrActions } from './project-ofr-ui.js?v=20261213v5553';
+import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261213v5553';
+import { projectIntakeCutoff } from './project-intake-ai.js?v=20261213v5553';
+import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261213v5553';
+import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261213v5553';
+import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261213v5553';
+import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261213v5553';
+import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261213v5553';
+import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261213v5553';
+import { initDataSourceControl } from './data-source-control.js?v=20261213v5553';
 import {
   ABS_CREDIT_CODE,
   ABS_CREDIT_SCOPE_PROJECT,
@@ -58,11 +63,13 @@ import {
   parseProjectBrief,
   removeAbsCreditApproval,
   replaceProjectWithDmLookup,
+  roundValuationThreeFour,
+  computeDefaultGuidancePrice,
   splitProjectBriefs,
   linkAbsCreditApprovalToProject,
   upsertAbsCreditApproval,
   upsertIssuer,
-} from "./core.js?v=20261213v5552";
+} from "./core.js?v=20261213v5553";
 import {
   FTP_TENORS,
   PROJECT_STATUS_OPTIONS,
@@ -92,15 +99,15 @@ import {
   trancheNeedsPayment,
   updateProjectCutoff,
   upsertProject,
-} from "./lifecycle.js?v=20261213v5552";
-import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261213v5552";
-import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261213v5552";
+} from "./lifecycle.js?v=20261213v5553";
+import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261213v5553";
+import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261213v5553";
 import {
   deriveIssuerAlias,
   extractIssuerLegalName,
   parseCreditText,
   parseHistoryText,
-} from "./history-parser.js?v=20261213v5552";
+} from "./history-parser.js?v=20261213v5553";
 import {
   buildProtocolTransferLedgerRows,
   excelDateSerialFromLocalDate,
@@ -117,23 +124,23 @@ import {
   removeProtocolTransfer,
   setProtocolTransferStep,
   upsertProtocolTransfer,
-} from "./protocol-transfer.js?v=20261213v5552";
+} from "./protocol-transfer.js?v=20261213v5553";
 import {
   BUILTIN_PROTOCOL_TRANSFER_TEMPLATES,
   matchProtocolTransferTemplate,
   protocolTransferTemplateById,
-} from "./protocol-transfer-templates.js?v=20261213v5552";
+} from "./protocol-transfer-templates.js?v=20261213v5553";
 import {
   extractProtocolTransferTemplateMetadata,
   patchProtocolTransferDocumentXml,
   protocolTransferApplicationFilename,
   validateProtocolTransferApplication,
-} from "./protocol-transfer-docx.js?v=20261213v5552";
+} from "./protocol-transfer-docx.js?v=20261213v5553";
 import {
   buildUnifiedReminders,
   markDailyMailSent,
   normalizeReminderState,
-} from "./reminders.js?v=20261213v5552";
+} from "./reminders.js?v=20261213v5553";
 import {
   applySecondaryPendingDraftRows,
   applyCodeMappingText,
@@ -161,11 +168,11 @@ import {
   upsertInventoryPositions,
   upsertSecondaryOrders,
   upsertSecondaryTrades,
-} from "./secondary-inventory.js?v=20261213v5552";
+} from "./secondary-inventory.js?v=20261213v5553";
 import {
   TRADE_RECORD_COLUMNS,
   TRADE_RECORD_FORMULA_COLUMNS,
-} from "./trade-record-converter.js?v=20261213v5552";
+} from "./trade-record-converter.js?v=20261213v5553";
 import {
   cloneTradeRecordDraftRows,
   createTradeRecordDraftRows,
@@ -176,16 +183,16 @@ import {
   tradeRecordDmRequestRows,
   updateTradeRecordDraftCell,
   validateTradeRecordDraftRows,
-} from "./trade-record-grid.js?v=20261213v5552";
+} from "./trade-record-grid.js?v=20261213v5553";
 import {
   applyTradeRecordRowsToState,
   buildTradeRecordRows,
   buildTradeRecordTableText,
-} from "./trade-record-ledger.js?v=20261213v5552";
-import { initializeDatePickers } from "./date-picker.js?v=20261213v5552";
-import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261213v5552";
-import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261213v5552";
-import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261213v5552";
+} from "./trade-record-ledger.js?v=20261213v5553";
+import { initializeDatePickers } from "./date-picker.js?v=20261213v5553";
+import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261213v5553";
+import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261213v5553";
+import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261213v5553";
 import {
   PROJECT_SCREENSHOT_BRANCHES,
   cleanProjectScreenshotBondFullName,
@@ -194,35 +201,35 @@ import {
   mergeProjectScreenshotOcrPasses,
   parseProjectScreenshotOcrText,
   selectReliableProjectScreenshotSuggestion,
-} from "./project-screenshot-ocr.js?v=20261213v5552";
+} from "./project-screenshot-ocr.js?v=20261213v5553";
 import {
   buildProjectScreenshotAnalysisTiles,
   detectProjectScreenshotKeyColumns,
   projectScreenshotLineCoverageMatches,
-} from "./project-screenshot-layout.js?v=20261213v5552";
+} from "./project-screenshot-layout.js?v=20261213v5553";
 import {
   inspectProjectScreenshotImageHeader,
   projectScreenshotCompositeBackground,
   projectScreenshotResizeDimensions,
   projectScreenshotResizeRetainsReadableWidth,
-} from "./project-screenshot-image.js?v=20261213v5552";
+} from "./project-screenshot-image.js?v=20261213v5553";
 import {
   applyPaymentReceiptArchiveMutation,
   applyPaymentReceiptCoverageMutation,
   buildPaymentReceiptOriginalFileTree,
   buildPaymentReceiptCoverage,
   normalizePaymentReceiptPageGroups,
-} from "./payment-receipts.js?v=20261213v5552";
+} from "./payment-receipts.js?v=20261213v5553";
 import {
   buildIssuerSearchIndex,
   searchIssuerIndex,
-} from "./issuer-search.js?v=20261213v5552";
+} from "./issuer-search.js?v=20261213v5553";
 import {
   formatStateChangeSummary,
   statePayloadEquals,
-} from "./state-history.js?v=20261213v5552";
-import { initializeBondList } from "./bond-list-editor.js?v=20261213v5552";
-import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261213v5552";
+} from "./state-history.js?v=20261213v5553";
+import { initializeBondList } from "./bond-list-editor.js?v=20261213v5553";
+import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261213v5553";
 
 const LOCAL_BETA = readLocalBetaPolicy(location.hostname, window.__BOND_LOCAL_BETA__);
 const LOCAL_KEY = "credit-bond-process-state-v1";
@@ -523,6 +530,12 @@ async function initialize() {
   bindNavigation();
   bindWorkspaceChrome();
   dataSourceControl = initDataSourceControl();
+  configureModelValuationAssist({
+    getHeaders: authHeaders,
+    onAutoFill: applyAiValuationResultsToProject,
+    onApplyValuation: forceApplyAiValuationToTranche,
+    getTrancheValuationState,
+  });
   void dataSourceControl.ready.then(refreshMarketDataLabels);
   window.addEventListener('bond-data-source-change', handleDataSourceChange);
   window.addEventListener('focus', recheckPaymentTodoCodesOnReturn);
@@ -5100,6 +5113,24 @@ function bindGenerator() {
     regenerate();
     scheduleProjectDmHistorySave();
   });
+  $("#projectPricingRows").addEventListener("click", (event) => {
+    const restoreValBtn = event.target.closest("[data-restore-ai-valuation]");
+    if (restoreValBtn) {
+      const index = Number(restoreValBtn.dataset.restoreAiValuation);
+      if (!Number.isInteger(index) || index < 0) return;
+      const row = project.tranchePricing?.[index];
+      const aiVal = numberOrNull(row?.aiValuation);
+      if (!Number.isFinite(aiVal)) return;
+      forceApplyAiValuationToTranche({ targetIndex: index, center: aiVal, guidanceSpreadBp: row?.aiGuidanceSpreadBp, includeGuidance: false });
+      return;
+    }
+    const restoreGuidanceBtn = event.target.closest("[data-restore-ai-guidance]");
+    if (restoreGuidanceBtn) {
+      const index = Number(restoreGuidanceBtn.dataset.restoreAiGuidance);
+      if (!Number.isInteger(index) || index < 0) return;
+      forceApplyAiGuidanceToTranche(index);
+    }
+  });
   $("#projectDmAssist").addEventListener("click", async (event) => {
     const button = event.target.closest("[data-project-dm-query]");
     if (!button) return;
@@ -5873,7 +5904,12 @@ function bindLedger() {
         shortName: tranche.shortName,
         durationText: tranche.durationText,
         marketValuation: tranche.marketValuation ?? null,
+        marketValuationSource: tranche.marketValuation != null ? "manual" : "",
+        aiValuation: null,
         guidancePrice: tranche.pricingRate ?? null,
+        guidancePriceSource: tranche.pricingRate != null ? "manual" : "",
+        aiGuidanceSpreadBp: null,
+        aiGuidancePrice: null,
       })),
       sourceText: record.sourceText,
     };
@@ -6214,7 +6250,7 @@ function handleDataSourceChange() {
   valuationAssistController = null;
   valuationAssistRequestKey = '';
   renderedValuationPayload = null;
-  resetModelValuationAssist();
+  resetModelValuationAssist({ clearStatus: true });
   const valuation = $('#valuationAssist');
   if (valuation) { valuation.hidden = true; valuation.innerHTML = ''; }
   policyCurveController?.abort();
@@ -6529,11 +6565,26 @@ function updateDynamicPricingField(input) {
   const field = input.dataset.pricingField;
   if (!Number.isInteger(index) || index < 0 || !["marketValuation", "guidancePrice"].includes(field)) return;
   ensureProjectPricingCapacity(project);
-  project.tranchePricing[index] = {
+  const nextRow = {
     ...project.tranchePricing[index],
     [field]: numberOrNull(input.value),
   };
+  let syncGuidanceValue = false;
+  if (field === "marketValuation") {
+    nextRow.marketValuationSource = "manual";
+    const spreadBp = [1, 2].includes(Number(nextRow.aiGuidanceSpreadBp)) ? Number(nextRow.aiGuidanceSpreadBp) : null;
+    if (nextRow.guidancePriceSource !== "manual" && spreadBp !== null && Number.isFinite(nextRow.marketValuation)) {
+      nextRow.guidancePrice = computeDefaultGuidancePrice(nextRow.marketValuation, spreadBp);
+      nextRow.guidancePriceSource = "ai";
+      syncGuidanceValue = true;
+    }
+  } else if (field === "guidancePrice") {
+    nextRow.guidancePriceSource = "manual";
+  }
+  project.tranchePricing[index] = nextRow;
   syncProjectPricingMirrors(project);
+  syncSinglePricingRowMeta(index, { syncGuidanceValue });
+  if (typeof refreshModelValuationUi === "function") refreshModelValuationUi();
 }
 
 function projectPatchFromDmLookup(payload) {
@@ -8629,32 +8680,163 @@ function renderNewProjectCutoffControl(issuer = null, referenceDate = new Date()
   });
 }
 
+function getTrancheValuationState(index) {
+  const row = project?.tranchePricing?.[index];
+  if (!row) {
+    return { value: null, source: "", aiValuation: null, guidanceValue: null, guidanceSource: "", aiGuidanceSpreadBp: null, aiGuidancePrice: null };
+  }
+  return {
+    value: numberOrNull(row.marketValuation),
+    source: row.marketValuationSource || "",
+    aiValuation: numberOrNull(row.aiValuation),
+    guidanceValue: numberOrNull(row.guidancePrice),
+    guidanceSource: row.guidancePriceSource || "",
+    aiGuidanceSpreadBp: [1, 2].includes(Number(row.aiGuidanceSpreadBp)) ? Number(row.aiGuidanceSpreadBp) : null,
+    aiGuidancePrice: numberOrNull(row.aiGuidancePrice),
+  };
+}
+
+function inferFallbackGuidanceSpreadBp(projectValue, issuer) {
+  const rating = String(projectValue?.hiddenRating || issuer?.hiddenRating || "")
+    .trim()
+    .toUpperCase()
+    .replace(/＋/g, "+")
+    .replace(/－/g, "-");
+  return ["AAA+", "AAA", "AAA-", "AA+"].includes(rating) ? 1 : 2;
+}
+
+function applyAiValuationResultsToProject(entries) {
+  if (isAbsProject(project) || !Array.isArray(entries) || !entries.length) return false;
+  ensureProjectPricingCapacity(project);
+  const issuer = typeof findIssuerForProject === "function" ? findIssuerForProject(project) : null;
+  let changed = false;
+  for (const entry of entries) {
+    const idx = Number(entry?.targetIndex);
+    const center = numberOrNull(entry?.center);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= project.tranchePricing.length || !Number.isFinite(center)) continue;
+    const roundedVal = roundValuationThreeFour(center);
+    if (!Number.isFinite(roundedVal)) continue;
+    const spreadBp = [1, 2].includes(Number(entry?.guidanceSpreadBp))
+      ? Number(entry.guidanceSpreadBp)
+      : inferFallbackGuidanceSpreadBp(project, issuer);
+    const row = project.tranchePricing[idx];
+    row.aiValuation = roundedVal;
+    row.aiGuidanceSpreadBp = spreadBp;
+    row.aiGuidancePrice = computeDefaultGuidancePrice(roundedVal, spreadBp);
+    const canAutoFillVal = row.marketValuationSource !== "manual"
+      && (row.marketValuation === null || row.marketValuation === undefined || row.marketValuationSource === "ai");
+    if (canAutoFillVal) {
+      row.marketValuation = roundedVal;
+      row.marketValuationSource = "ai";
+      changed = true;
+    }
+    const effectiveVal = numberOrNull(row.marketValuation) ?? roundedVal;
+    const targetGuidance = computeDefaultGuidancePrice(effectiveVal, spreadBp);
+    const canAutoFillGuidance = Number.isFinite(targetGuidance)
+      && row.guidancePriceSource !== "manual"
+      && (row.guidancePrice === null || row.guidancePrice === undefined || row.guidancePriceSource === "ai");
+    if (canAutoFillGuidance) {
+      row.guidancePrice = targetGuidance;
+      row.guidancePriceSource = "ai";
+      changed = true;
+    }
+    syncSinglePricingRowMeta(idx, { syncValuationValue: canAutoFillVal, syncGuidanceValue: canAutoFillGuidance });
+  }
+  syncProjectPricingMirrors(project);
+  if (changed) {
+    project.sourceText = buildDmProjectSourceText(project);
+    const brief = $("#briefInput");
+    if (brief) brief.value = project.sourceText;
+    regenerate();
+    scheduleProjectDmHistorySave();
+  }
+  return changed;
+}
+
+function forceApplyAiValuationToTranche(entry) {
+  if (isAbsProject(project)) return false;
+  const idx = Number(entry?.targetIndex);
+  const center = numberOrNull(entry?.center);
+  if (!Number.isInteger(idx) || idx < 0 || !Number.isFinite(center)) return false;
+  ensureProjectPricingCapacity(project);
+  if (idx >= project.tranchePricing.length) return false;
+  const roundedVal = roundValuationThreeFour(center);
+  if (!Number.isFinite(roundedVal)) return false;
+  const currentRow = project.tranchePricing[idx];
+  const issuer = typeof findIssuerForProject === "function" ? findIssuerForProject(project) : null;
+  const spreadBp = [1, 2].includes(Number(entry?.guidanceSpreadBp))
+    ? Number(entry.guidanceSpreadBp)
+    : ([1, 2].includes(Number(currentRow?.aiGuidanceSpreadBp))
+      ? Number(currentRow.aiGuidanceSpreadBp)
+      : inferFallbackGuidanceSpreadBp(project, issuer));
+  const aiGuidancePrice = computeDefaultGuidancePrice(roundedVal, spreadBp);
+  const shouldSyncGuidance = Boolean(entry?.includeGuidance) || currentRow.guidancePriceSource !== "manual";
+  project.tranchePricing[idx] = {
+    ...currentRow,
+    marketValuation: roundedVal,
+    marketValuationSource: "ai",
+    aiValuation: roundedVal,
+    aiGuidanceSpreadBp: spreadBp,
+    aiGuidancePrice,
+    ...(shouldSyncGuidance && Number.isFinite(aiGuidancePrice) ? { guidancePrice: aiGuidancePrice, guidancePriceSource: "ai" } : {}),
+  };
+  syncProjectPricingMirrors(project);
+  syncSinglePricingRowMeta(idx, { syncValuationValue: true, syncGuidanceValue: shouldSyncGuidance });
+  project.sourceText = buildDmProjectSourceText(project);
+  const brief = $("#briefInput");
+  if (brief) brief.value = project.sourceText;
+  regenerate();
+  scheduleProjectDmHistorySave();
+  if (typeof refreshModelValuationUi === "function") refreshModelValuationUi();
+  return true;
+}
+
+function forceApplyAiGuidanceToTranche(index) {
+  if (isAbsProject(project)) return false;
+  const idx = Number(index);
+  if (!Number.isInteger(idx) || idx < 0) return false;
+  ensureProjectPricingCapacity(project);
+  const row = project.tranchePricing?.[idx];
+  if (!row) return false;
+  const spreadBp = [1, 2].includes(Number(row.aiGuidanceSpreadBp)) ? Number(row.aiGuidanceSpreadBp) : null;
+  const baseVal = numberOrNull(row.marketValuation) ?? numberOrNull(row.aiValuation);
+  const targetGuidance = spreadBp !== null && Number.isFinite(baseVal)
+    ? computeDefaultGuidancePrice(baseVal, spreadBp)
+    : numberOrNull(row.aiGuidancePrice);
+  if (!Number.isFinite(targetGuidance)) return false;
+  project.tranchePricing[idx] = {
+    ...row,
+    guidancePrice: targetGuidance,
+    guidancePriceSource: "ai",
+  };
+  syncProjectPricingMirrors(project);
+  syncSinglePricingRowMeta(idx, { syncGuidanceValue: true });
+  project.sourceText = buildDmProjectSourceText(project);
+  const brief = $("#briefInput");
+  if (brief) brief.value = project.sourceText;
+  regenerate();
+  scheduleProjectDmHistorySave();
+  if (typeof refreshModelValuationUi === "function") refreshModelValuationUi();
+  return true;
+}
+
 function scheduleDmValuationAssist(projectValue, issuer) {
-  if (isAbsProject(projectValue)) resetModelValuationAssist();
-  else updateModelValuationAssist(projectValue, issuer);
-  const output = $("#valuationAssist");
-  if (!output) return;
+  clearTimeout(valuationAssistTimer);
+  if (valuationAssistController) valuationAssistController.abort();
+  valuationAssistController = null;
+  renderedValuationPayload = null;
   if (isAbsProject(projectValue)) {
-    clearTimeout(valuationAssistTimer);
-    if (valuationAssistController) valuationAssistController.abort();
-    valuationAssistController = null;
     valuationAssistRequestKey = "";
-    output.hidden = true;
-    output.innerHTML = "";
+    resetModelValuationAssist();
     return;
   }
   const issuerName = issuer?.legalName || projectValue?.issuerName || "";
   if (!issuerName || !projectValue?.durationText || !projectValue?.shortName) {
-    clearTimeout(valuationAssistTimer);
-    if (valuationAssistController) valuationAssistController.abort();
-    valuationAssistController = null;
     valuationAssistRequestKey = "";
-    output.hidden = true;
-    output.innerHTML = "";
+    resetModelValuationAssist();
     return;
   }
-
-  const key = JSON.stringify({
+  valuationAssistRequestKey = JSON.stringify({
     dataSourceGeneration,
     issuerName,
     societyCode: projectValue.societyCode || "",
@@ -8665,18 +8847,7 @@ function scheduleDmValuationAssist(projectValue, issuer) {
     venue: projectValue.venue || "",
     hiddenRating: projectValue.hiddenRating || "",
   });
-  if (valuationAssistRequestKey === key) return;
-  valuationAssistRequestKey = key;
-  renderedValuationPayload = null;
-  clearTimeout(valuationAssistTimer);
-  valuationAssistTimer = setTimeout(() => fetchDmValuationAssist(key, projectValue, issuerName), 420);
-  output.hidden = false;
-  output.innerHTML = `
-    <div class="valuation-assist-head">
-      <strong>估值助手</strong>
-      <span>正在读取存续债最近可用估值…</span>
-    </div>
-  `;
+  updateModelValuationAssist(projectValue, issuer, { dataSourceGeneration });
 }
 
 async function fetchDmValuationAssist(key, projectValue, issuerName) {
@@ -15104,6 +15275,8 @@ function ensureProjectPricingCapacity(projectValue) {
           : index === 0
             ? numberOrNull(projectValue.valuation)
             : null,
+      marketValuationSource: existing.marketValuationSource || "",
+      aiValuation: numberOrNull(existing.aiValuation),
       guidancePrice: hasGuidancePrice
         ? numberOrNull(existing.guidancePrice)
         : index < guidancePrices.length
@@ -15111,6 +15284,9 @@ function ensureProjectPricingCapacity(projectValue) {
           : index === 0
             ? numberOrNull(projectValue.guidancePrice)
             : null,
+      guidancePriceSource: existing.guidancePriceSource || "",
+      aiGuidanceSpreadBp: [1, 2].includes(Number(existing.aiGuidanceSpreadBp)) ? Number(existing.aiGuidanceSpreadBp) : null,
+      aiGuidancePrice: numberOrNull(existing.aiGuidancePrice),
     };
   });
   syncProjectPricingMirrors(projectValue);
@@ -15124,17 +15300,75 @@ function syncProjectPricingMirrors(projectValue) {
   projectValue.guidancePrice = projectValue.guidancePrices[0] ?? null;
 }
 
+function renderMarketValuationLabelMeta(pricing, index) {
+  const currentVal = numberOrNull(pricing?.marketValuation);
+  const aiVal = numberOrNull(pricing?.aiValuation);
+  const isAi = pricing?.marketValuationSource === "ai" && Number.isFinite(currentVal);
+  const canRestoreAi = !isAi && Number.isFinite(aiVal)
+    && (pricing?.marketValuationSource === "manual" || !Number.isFinite(currentVal) || Math.abs(currentVal - aiVal) > 1e-6);
+  return `<span>市场估值（%）</span>${isAi ? '<span class="pricing-ai-badge" title="由 DeepSeek AI 估值助手按三舍四入自动填入，可直接修改">AI</span>' : ''}${canRestoreAi ? `<button type="button" class="pricing-ai-restore" data-restore-ai-valuation="${index}">恢复 AI ${escapeHtml(formatValuationRate(aiVal))}</button>` : ''}`;
+}
+
+function renderGuidancePriceLabelMeta(pricing, index) {
+  const currentVal = numberOrNull(pricing?.guidancePrice);
+  const spreadBp = [1, 2].includes(Number(pricing?.aiGuidanceSpreadBp)) ? Number(pricing.aiGuidanceSpreadBp) : null;
+  const baseVal = numberOrNull(pricing?.marketValuation) ?? numberOrNull(pricing?.aiValuation);
+  const suggestedVal = spreadBp !== null && Number.isFinite(baseVal)
+    ? computeDefaultGuidancePrice(baseVal, spreadBp)
+    : numberOrNull(pricing?.aiGuidancePrice);
+  const isAi = pricing?.guidancePriceSource === "ai" && Number.isFinite(currentVal);
+  const canRestoreAi = !isAi && Number.isFinite(suggestedVal)
+    && (pricing?.guidancePriceSource === "manual" || !Number.isFinite(currentVal) || Math.abs(currentVal - suggestedVal) > 1e-6);
+  const badgeText = spreadBp ? `AI +${spreadBp}bp` : "AI";
+  return `<span>综合定价至（%）</span>${isAi ? `<span class="pricing-ai-badge" title="由 DeepSeek AI 结合资质自动加点填入，可直接修改">${badgeText}</span>` : ''}${canRestoreAi ? `<button type="button" class="pricing-ai-restore" data-restore-ai-guidance="${index}">恢复 AI ${escapeHtml(formatValuationRate(suggestedVal))}</button>` : ''}`;
+}
+
+function syncSinglePricingRowMeta(index, { syncValuationValue = false, syncGuidanceValue = false } = {}) {
+  const pricing = project?.tranchePricing?.[index];
+  if (!pricing || typeof $ !== "function") return;
+  const valLabel = $(`#projectPricingRows [data-pricing-label-index="${index}"][data-pricing-label-field="marketValuation"]`);
+  if (valLabel) {
+    const isAiVal = pricing.marketValuationSource === "ai" && Number.isFinite(numberOrNull(pricing.marketValuation));
+    valLabel.classList.toggle("is-ai-filled", isAiVal);
+    const rowHead = valLabel.querySelector(".pricing-label-row");
+    if (rowHead) rowHead.innerHTML = renderMarketValuationLabelMeta(pricing, index);
+    if (syncValuationValue) {
+      const input = valLabel.querySelector('input[data-pricing-field="marketValuation"]');
+      if (input && document.activeElement !== input) {
+        input.value = pricing.marketValuation ?? "";
+      }
+    }
+  }
+  const guidanceLabel = $(`#projectPricingRows [data-pricing-label-index="${index}"][data-pricing-label-field="guidancePrice"]`);
+  if (guidanceLabel) {
+    const isAiGuidance = pricing.guidancePriceSource === "ai" && Number.isFinite(numberOrNull(pricing.guidancePrice));
+    guidanceLabel.classList.toggle("is-ai-filled", isAiGuidance);
+    const rowHead = guidanceLabel.querySelector(".pricing-label-row");
+    if (rowHead) rowHead.innerHTML = renderGuidancePriceLabelMeta(pricing, index);
+    if (syncGuidanceValue) {
+      const input = guidanceLabel.querySelector('input[data-pricing-field="guidancePrice"]');
+      if (input && document.activeElement !== input) {
+        input.value = pricing.guidancePrice ?? "";
+      }
+    }
+  }
+}
+
 function renderProjectPricingFields() {
   const rows = $("#projectPricingRows");
   if (!rows) return;
   ensureProjectPricingCapacity(project);
-  rows.innerHTML = project.tranchePricing.map((pricing, index) => `
+  rows.innerHTML = project.tranchePricing.map((pricing, index) => {
+    const isAiVal = pricing.marketValuationSource === "ai" && Number.isFinite(numberOrNull(pricing.marketValuation));
+    const isAiGuidance = pricing.guidancePriceSource === "ai" && Number.isFinite(numberOrNull(pricing.guidancePrice));
+    return `
     <div class="tranche-term-row">
       ${trancheTermIdentityHtml(project, index)}
-      <label>市场估值（%）<input type="number" step="0.0001" inputmode="decimal" autocomplete="off" data-pricing-index="${index}" data-pricing-field="marketValuation" value="${escapeAttribute(pricing.marketValuation ?? "")}"></label>
-      <label>综合定价至（%）<input type="number" step="0.0001" inputmode="decimal" autocomplete="off" data-pricing-index="${index}" data-pricing-field="guidancePrice" value="${escapeAttribute(pricing.guidancePrice ?? "")}"></label>
+      <label class="pricing-field-label${isAiVal ? " is-ai-filled" : ""}" data-pricing-label-index="${index}" data-pricing-label-field="marketValuation"><span class="pricing-label-row">${renderMarketValuationLabelMeta(pricing, index)}</span><input type="number" step="0.0001" inputmode="decimal" autocomplete="off" data-pricing-index="${index}" data-pricing-field="marketValuation" value="${escapeAttribute(pricing.marketValuation ?? "")}"></label>
+      <label class="pricing-field-label${isAiGuidance ? " is-ai-filled" : ""}" data-pricing-label-index="${index}" data-pricing-label-field="guidancePrice"><span class="pricing-label-row">${renderGuidancePriceLabelMeta(pricing, index)}</span><input type="number" step="0.0001" inputmode="decimal" autocomplete="off" data-pricing-index="${index}" data-pricing-field="guidancePrice" value="${escapeAttribute(pricing.guidancePrice ?? "")}"></label>
     </div>
-  `).join("");
+  `;
+  }).join("");
 }
 
 function trancheTermIdentityHtml(projectValue, index) {
