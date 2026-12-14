@@ -18,7 +18,31 @@ const validField = (value, key) => present(value) && (!numericFields.has(key.rep
 const get = (row, key) => validField(row?.[key], key) ? row[key] : validField(row?.[snake(key)], key) ? row[snake(key)] : undefined;
 const code = row => canonical(get(row, 'securityId'));
 const name = row => canonical(get(row, 'secShortName') || get(row, 'comFullName') || get(row, 'comChiName'));
-const day = row => String(get(row, 'valuationDate') || get(row, 'ratingDate') || get(row, 'issueStartDate') || get(row, 'issueDate') || '').slice(0, 10);
+function isoDay(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    if (value >= 19000101 && value <= 29991231) {
+      const text = String(Math.trunc(value));
+      return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+    }
+    const ms = value >= 1e12 ? value : value >= 1e9 ? value * 1000 : NaN;
+    return Number.isFinite(ms) ? new Date(ms + 8 * 3600000).toISOString().slice(0, 10) : '';
+  }
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (/^\d{8}$/.test(text)) return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+  if (/^\d{10,13}$/.test(text)) return isoDay(Number(text));
+  if (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
+    const stamp = Date.parse(text);
+    return Number.isFinite(stamp) ? new Date(stamp + 8 * 3600000).toISOString().slice(0, 10) : '';
+  }
+  const match = text.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/);
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : text.slice(0, 10);
+}
+function primaryDayDistance(a, b) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b)) return NaN;
+  return Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000;
+}
+const day = row => isoDay(get(row, 'valuationDate') ?? get(row, 'ratingDate') ?? get(row, 'issueStartDate') ?? get(row, 'issueDate') ?? '');
 const fieldsOf = row => Object.keys(row || {}).filter(key => !key.startsWith('_') && present(row[key]));
 const list = value => Array.isArray(value) ? value : value ? [value] : [];
 
@@ -238,6 +262,17 @@ export function mergeRows(path, dmRows, qbRows) {
     if (invalid.has(code(row) || (get(row, 'qbPreIssueCode') ? `pre:${name(row)}` : ''))) continue;
     const key = keyFor(path, row); if (!key) continue;
     let target = output.find(candidate => keyFor(path, candidate) === key);
+    if (!target && /primary\/data/.test(path) && code(row)) {
+      const rowDay = day(row);
+      const matches = output.filter(candidate => {
+        if (code(candidate) !== code(row)) return false;
+        const candidateDay = day(candidate);
+        if (!candidateDay || !rowDay) return true;
+        const diff = primaryDayDistance(candidateDay, rowDay);
+        return Number.isFinite(diff) && diff <= 2;
+      });
+      if (matches.length === 1) target = matches[0];
+    }
     // An unrequested alternate date must not supersede any already available DM
     // observation. Keep institution, date, yield and price together.
     const relatedDm = dmRows.filter(candidate => {

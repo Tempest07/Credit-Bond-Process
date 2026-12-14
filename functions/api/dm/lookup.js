@@ -12,6 +12,7 @@ import { canonicalDmParamsString, defaultDmEdgeCache, readDmEdgeCache, writeDmEd
 
 const DM_BASE_URL = "https://gapi-ext.innodealing.com";
 const BASIC_INFO_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/info";
+const SIBLING_BASIC_FIELDS = ["securityId", "secShortName", "secFullName", "issuerName", "issStartDate", "bondMatu"];
 const PRIMARY_PATH = "/dm-quant-func-service/api/v1/bond/primary/data";
 const COMPANY_INFO_PATH = "/dm-quant-func-service/api/v1/company/basic-info/info";
 const OUTSTANDING_BONDS_PATH = "/dm-quant-func-service/api/v1/bond/basic-info/outstanding-bonds";
@@ -194,11 +195,30 @@ export async function onRequestGet(context) {
       error: "查询对应多个不同证券代码，请选择准确债券。", suggestions: ambiguousBonds,
       query: { shortName, securityId, fullName } }, dm));
     const basicRow = firstRow(basic);
+    const basicShortName = pickFirstString(basicRow, ["sec_short_name", "secShortName"]);
+    const basicFullName = pickFirstString(basicRow, ["sec_full_name", "secFullName"]);
+    const basicIssuerName = pickFirstString(basicRow, ["issuer_name", "issuerName"]);
+    const shouldPrefetchSiblingBasic = mode !== "qb"
+      && Boolean(basicIssuerName && hasExplicitTrancheMarker(basicFullName))
+      && splitCombinedShortNames(shortName).length <= 1
+      && !isAbsLookupText([basicShortName || shortName, basicFullName, rowAbsSearchText(basicRow)].filter(Boolean).join(" "));
+    const prefetchSiblingNames = shouldPrefetchSiblingBasic
+      ? (() => {
+          const knownBasicNames = new Set(rowsFromDm(basic?.raw).flatMap(rowShortNames).map(normalizeLookupName).filter(Boolean));
+          return siblingTrancheNameCandidates(basicShortName || shortName)
+            .filter((name) => !knownBasicNames.has(normalizeLookupName(name)));
+        })()
+      : [];
+    const siblingBasicPrefetchPromise = prefetchSiblingNames.length
+      ? dm.post(BASIC_INFO_PATH, { secShortNameList: prefetchSiblingNames, fieldNames: SIBLING_BASIC_FIELDS })
+          .then(rowsFromDm)
+          .catch(() => [])
+      : Promise.resolve([]);
     let primary = await lookupPrimaryData(dm, {
       shortName,
       securityId,
       fullName,
-      issuerName: pickFirstString(basicRow, ["issuer_name", "issuerName"]),
+      issuerName: basicIssuerName,
       absHintText: rowAbsSearchText(basicRow),
       startDate,
       endDate,
@@ -207,7 +227,7 @@ export async function onRequestGet(context) {
     if (historicalWindow) {
       primary = await lookupPrimaryData(dm, {
         shortName, securityId: pickFirstString(basicRow, ["security_id", "securityId"]) || securityId, fullName,
-        issuerName: pickFirstString(basicRow, ["issuer_name", "issuerName"]),
+        issuerName: basicIssuerName,
         absHintText: rowAbsSearchText(basicRow), ...historicalWindow,
       });
     }
@@ -227,6 +247,18 @@ export async function onRequestGet(context) {
     if (absSiblingRows.length) {
       preliminaryNormalized = enrichNormalizedAbsFromSiblingRows(preliminaryNormalized, absSiblingRows);
     }
+    const prefetchedSiblingBasicRows = await siblingBasicPrefetchPromise;
+    const nonAbsSiblingRows = dmMatched && !preliminaryNormalized.isAbs && issuerName && preliminaryNormalized.fullName
+      ? await lookupNonAbsSiblingRows(dm, {
+          normalized: preliminaryNormalized,
+          query: { shortName, securityId, fullName },
+          basic,
+          primary,
+          issuerName,
+          prefetchedBasicRows: prefetchedSiblingBasicRows,
+        })
+      : [];
+    const siblingRows = [...absSiblingRows, ...nonAbsSiblingRows];
 
     if (stage === "core") {
       const coreCompat = dmMatched
@@ -260,7 +292,7 @@ export async function onRequestGet(context) {
           { shortName, securityId, fullName },
           dmMatched ? primary : null,
           dmMatched ? basic : null,
-          absSiblingRows,
+          siblingRows,
         ),
         enrichedNormalized,
       );
@@ -280,7 +312,7 @@ export async function onRequestGet(context) {
         return json(withDataSources(dmNoResultPayload({ shortName, securityId, fullName, basic, primary, nearMatches }), dm));
       }
       const noDmBondResult = !dmMatched && !issueGroup && Boolean(issuerIdentityFallback || issuerRatingFallback);
-      const sourcedIssueGroup = attachIssueGroupProvenance(issueGroup, [...basic.rows, ...primary.rows, ...absSiblingRows]);
+      const sourcedIssueGroup = attachIssueGroupProvenance(issueGroup, [...basic.rows, ...primary.rows, ...siblingRows]);
       const normalizedWithIssueGroup = sourcedIssueGroup ? { ...enrichedNormalized, issueGroup: sourcedIssueGroup } : enrichedNormalized;
       const enrichmentPending = Boolean(dmMatched);
       const hasReallocated = Boolean(sourcedIssueGroup?.tranches?.some((tranche) => tranche.status === "reallocated"));
@@ -385,7 +417,7 @@ export async function onRequestGet(context) {
         { shortName, securityId, fullName },
         dmMatched ? primary : null,
         dmMatched ? basic : null,
-        absSiblingRows,
+        siblingRows,
       ),
       enrichedNormalized,
     );
@@ -405,7 +437,7 @@ export async function onRequestGet(context) {
       return json(withDataSources(dmNoResultPayload({ shortName, securityId, fullName, basic, primary, nearMatches }), dm));
     }
     const noDmBondResult = !dmMatched && !issueGroup && Boolean(issuerIdentityFallback || issuerRatingFallback);
-    const sourcedIssueGroup = attachIssueGroupProvenance(issueGroup, [...basic.rows, ...primary.rows, ...absSiblingRows]);
+    const sourcedIssueGroup = attachIssueGroupProvenance(issueGroup, [...basic.rows, ...primary.rows, ...siblingRows]);
     const normalizedWithIssueGroup = sourcedIssueGroup ? { ...enrichedNormalized, issueGroup: sourcedIssueGroup } : enrichedNormalized;
 
     return json(withDataSources(normalizeLookupPayload({
@@ -1527,6 +1559,212 @@ async function lookupAbsPlanSiblingRows(dm, { normalized, query, basic, primary,
       return mergeHydratedAbsRow(row, id ? hydratedByCode.get(id) : null);
     })
     .filter(rowMatchesAbsPlan);
+}
+
+function hasExplicitTrancheMarker(value = "") {
+  return /(?:[(（]\s*品种\s*(?:[一二三四五六七八九十\d]+|[A-Z])\s*[)）]|品种\s*(?:[一二三四五六七八九十\d]+|[A-Z])\s*$|\bTRANCHE\s+[A-Z0-9]+\b)/i.test(String(value || ""));
+}
+
+function siblingTrancheNameCandidates(value = "") {
+  const text = String(value || "").trim();
+  if (!text) return [];
+  const label = text.match(/(\([^()]*\)|（[^（）]*）)$/)?.[1] || "";
+  const core = label ? text.slice(0, -label.length) : text;
+  const letterMatch = core.match(/^(\d{2}.+\d)([AB])$/i);
+  if (letterMatch && !/^\d{2}[A-Z]{2,6}\d{1,3}[AB]$/i.test(core)) {
+    const sibling = letterMatch[2].toUpperCase() === "A" ? "B" : "A";
+    return [`${letterMatch[1]}${sibling}${label}`];
+  }
+  if (/(?:MTN|SCP|CP|PPN|PRN|ABN|ABS|GN|NCD|DRN|CB|EB)\d/i.test(core)) return [];
+  const tagMatch = core.match(/^(\d{2}[^\dA-Z\s]{1,12}[A-Z]{1,2})(\d{1,2})$/i);
+  if (tagMatch) {
+    const num = Number(tagMatch[2]);
+    const width = tagMatch[2].length;
+    if (Number.isInteger(num) && num >= 1) {
+      const candidates = [];
+      if (num > 1) candidates.push(`${tagMatch[1]}${String(num - 1).padStart(width, "0")}${label}`);
+      if (num < 99) candidates.push(`${tagMatch[1]}${String(num + 1).padStart(width, "0")}${label}`);
+      return uniqueStrings(candidates);
+    }
+  }
+  const serialMatch = core.match(/^(\d{2}[^\dA-Z\s]{1,12})(\d{2})$/);
+  if (serialMatch) {
+    const num = Number(serialMatch[2]);
+    if (Number.isInteger(num) && num >= 1) {
+      const candidates = [];
+      if (num > 1) candidates.push(`${serialMatch[1]}${String(num - 1).padStart(2, "0")}${label}`);
+      if (num < 99) candidates.push(`${serialMatch[1]}${String(num + 1).padStart(2, "0")}${label}`);
+      return uniqueStrings(candidates);
+    }
+  }
+  return [];
+}
+
+function hasNonEmptyRowField(value) {
+  return value !== null && value !== undefined && !(typeof value === "string" && !value.trim());
+}
+
+function mergeHydratedSiblingRow(primaryRow = {}, basicRow = null) {
+  if (!basicRow || typeof basicRow !== "object") return primaryRow;
+  const merged = { ...primaryRow };
+  for (const [key, value] of Object.entries(basicRow)) {
+    if (key.startsWith("_")) continue;
+    if (!hasNonEmptyRowField(value)) continue;
+    const snakeKey = key.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
+    const camelKey = key.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase());
+    if (hasNonEmptyRowField(merged[key]) || hasNonEmptyRowField(merged[snakeKey]) || hasNonEmptyRowField(merged[camelKey])) continue;
+    merged[key] = value;
+  }
+  if (basicRow._qb && !merged._qb) merged._qb = basicRow._qb;
+  if (basicRow._provider && !merged._provider) merged._provider = basicRow._provider;
+  if (basicRow._fieldSources && !merged._fieldSources) merged._fieldSources = basicRow._fieldSources;
+  return merged;
+}
+
+async function lookupNonAbsSiblingRows(dm, { normalized, query, basic, primary, issuerName, prefetchedBasicRows = [] }) {
+  if (!normalized?.fullName || !issuerName || normalized?.isAbs) return [];
+  const targets = issueGroupTargets(normalized, query);
+  const issuerTarget = normalizeIssuerMatchText(issuerName);
+  const targetNames = targets.names.flatMap(splitCombinedShortNames);
+  const anchorDate = normalized.subscribeDate || normalized.issueStartDate || "";
+  const anchorStart = normalized.issueStartDate || "";
+  const explicitTranche = hasExplicitTrancheMarker(normalized.fullName);
+
+  const isExactTargetRow = (row) => rowSecurityIds(row).some((id) => targets.securityIds.some((target) => securityIdMatches(id, target)))
+    || rowShortNames(row).some((name) => targetNames.some((target) => normalizeLookupName(name) === normalizeLookupName(target)));
+
+  const basicRawRows = rowsFromDm(basic?.raw);
+  const primaryRawRows = rowsFromDm(primary?.raw);
+  const basicFullNameByCode = new Map();
+  const basicFullNameByName = new Map();
+  let hasBasicNonExactSibling = false;
+  for (const row of basicRawRows) {
+    const id = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
+    const shortNameKey = normalizeLookupName(pickFirstString(row, ["sec_short_name", "secShortName"]));
+    const fn = pickFirstString(row, ["sec_full_name", "secFullName"]);
+    if (fn) {
+      if (id && !basicFullNameByCode.has(id)) basicFullNameByCode.set(id, row);
+      if (shortNameKey && !basicFullNameByName.has(shortNameKey)) basicFullNameByName.set(shortNameKey, row);
+    }
+    if (!isExactTargetRow(row)) {
+      const rowIssuer = normalizeIssuerMatchText(pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]));
+      if (!rowIssuer || issuerMatchScore(rowIssuer, issuerTarget) >= 90) hasBasicNonExactSibling = true;
+    }
+  }
+  const prefetchedMatchingRows = [];
+  for (const row of Array.isArray(prefetchedBasicRows) ? prefetchedBasicRows : []) {
+    const rowIssuer = normalizeIssuerMatchText(pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]));
+    if (rowIssuer && issuerMatchScore(rowIssuer, issuerTarget) < 90) continue;
+    prefetchedMatchingRows.push(row);
+    const id = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
+    const shortNameKey = normalizeLookupName(pickFirstString(row, ["sec_short_name", "secShortName"]));
+    const fn = pickFirstString(row, ["sec_full_name", "secFullName"]);
+    if (fn) {
+      if (id && !basicFullNameByCode.has(id)) basicFullNameByCode.set(id, row);
+      if (shortNameKey && !basicFullNameByName.has(shortNameKey)) basicFullNameByName.set(shortNameKey, row);
+    }
+  }
+
+  const primaryCandidates = primaryRawRows.filter((row) => {
+    if (isExactTargetRow(row)) return false;
+    const rowIssuer = normalizeIssuerMatchText(pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]));
+    if (!rowIssuer || issuerMatchScore(rowIssuer, issuerTarget) < 90) return false;
+    const rowNames = rowShortNames(row);
+    const entry = dmRowIssueEntry(row);
+    const rowSameSeries = rowNames.some((name) => targetNames.some((target) =>
+      sameTrancheSeries(name, target) || normalizeLookupName(name) === normalizeLookupName(target)));
+    const hasComparableDates = Boolean((anchorDate && entry.subscribeDate) || (anchorStart && entry.issueStartDate));
+    if (!hasComparableDates) return false;
+    const datesCompatible = compatibleIssuanceDates(anchorDate, entry.subscribeDate, { sameSeries: rowSameSeries })
+      || Boolean(anchorStart && entry.issueStartDate && anchorStart === entry.issueStartDate);
+    if (!datesCompatible) return false;
+    const rowNameMatch = rowNames.map((name) => issueNameGroupMatchType(name, targets)).find(Boolean);
+    return Boolean(rowNameMatch || explicitTranche);
+  });
+
+  const hydratedOutput = [];
+  const missingCodes = [];
+  const missingNames = [];
+  const needsFetch = [];
+  for (const row of primaryCandidates) {
+    const entry = dmRowIssueEntry(row);
+    if (entry.fullName) continue;
+    const id = normalizeSecurityId(entry.securityId);
+    const nameKey = normalizeLookupName(entry.shortName);
+    const existingBasic = (id && basicFullNameByCode.get(id)) || (nameKey && basicFullNameByName.get(nameKey)) || null;
+    if (existingBasic) {
+      const merged = mergeHydratedSiblingRow(row, existingBasic);
+      if (pickFirstString(merged, ["sec_full_name", "secFullName"])) hydratedOutput.push(merged);
+      continue;
+    }
+    needsFetch.push({ row, id, nameKey, rawId: entry.securityId, rawName: entry.shortName });
+    if (entry.securityId) missingCodes.push(entry.securityId);
+    else if (entry.shortName) missingNames.push(entry.shortName);
+  }
+
+  const fetchedBasicRows = [];
+  const codeBatch = uniqueStrings(missingCodes).slice(0, 12);
+  const nameBatch = uniqueStrings(missingNames).slice(0, 8);
+  if (codeBatch.length) {
+    try {
+      const raw = await dm.post(BASIC_INFO_PATH, { securityIdList: codeBatch, fieldNames: SIBLING_BASIC_FIELDS });
+      fetchedBasicRows.push(...rowsFromDm(raw));
+    } catch {
+      // Non-fatal: keep lookup resilient if optional sibling basic hydration fails.
+    }
+  }
+  if (nameBatch.length) {
+    try {
+      const raw = await dm.post(BASIC_INFO_PATH, { secShortNameList: nameBatch, fieldNames: SIBLING_BASIC_FIELDS });
+      fetchedBasicRows.push(...rowsFromDm(raw));
+    } catch {
+      // Non-fatal.
+    }
+  }
+
+  if (fetchedBasicRows.length) {
+    const fetchedByCode = new Map();
+    const fetchedByName = new Map();
+    for (const row of fetchedBasicRows) {
+      const id = normalizeSecurityId(pickFirstString(row, ["security_id", "securityId"]));
+      const nameKey = normalizeLookupName(pickFirstString(row, ["sec_short_name", "secShortName"]));
+      if (id && !fetchedByCode.has(id)) fetchedByCode.set(id, row);
+      if (nameKey && !fetchedByName.has(nameKey)) fetchedByName.set(nameKey, row);
+    }
+    for (const item of needsFetch) {
+      const matched = (item.id && fetchedByCode.get(item.id)) || (item.nameKey && fetchedByName.get(item.nameKey)) || null;
+      if (!matched) continue;
+      const merged = mergeHydratedSiblingRow(item.row, matched);
+      if (pickFirstString(merged, ["sec_full_name", "secFullName"])) hydratedOutput.push(merged);
+    }
+  }
+
+  if (!primaryCandidates.length && !hasBasicNonExactSibling && explicitTranche) {
+    if (prefetchedMatchingRows.length) {
+      hydratedOutput.push(...prefetchedMatchingRows);
+    } else {
+      const knownNameKeys = new Set([
+        ...basicRawRows.flatMap(rowShortNames),
+        ...primaryRawRows.flatMap(rowShortNames),
+      ].map(normalizeLookupName).filter(Boolean));
+      const probeNames = siblingTrancheNameCandidates(normalized.shortName || query?.shortName)
+        .filter((name) => !knownNameKeys.has(normalizeLookupName(name)));
+      if (probeNames.length) {
+        try {
+          const raw = await dm.post(BASIC_INFO_PATH, { secShortNameList: probeNames, fieldNames: SIBLING_BASIC_FIELDS });
+          for (const row of rowsFromDm(raw)) {
+            const rowIssuer = normalizeIssuerMatchText(pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]));
+            if (rowIssuer && issuerMatchScore(rowIssuer, issuerTarget) < 90) continue;
+            hydratedOutput.push(row);
+          }
+        } catch {
+          // Non-fatal.
+        }
+      }
+    }
+  }
+
+  return hydratedOutput;
 }
 
 function enrichNormalizedAbsFromSiblingRows(normalized = {}, siblingRows = []) {

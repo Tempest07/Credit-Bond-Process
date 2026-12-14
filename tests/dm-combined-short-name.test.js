@@ -464,3 +464,235 @@ test("QB sibling probing never merges K1/K2 across different periods, different 
     }
   }
 });
+
+test("DM mode hydrates sec_full_name for primary/data K2 (no sec_full_name in DM primary schema) in both stage=core and full lookup", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  const issuer = "华新建材集团股份有限公司";
+  const full1 = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种一)`;
+  const full2 = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种二)`;
+  const startMs = Date.parse("2026-12-15T00:00:00+08:00");
+  const subMs = Date.parse("2026-12-14T00:00:00+08:00");
+  const basicCatalog = [
+    { security_id: "246497.SH", sec_short_name: "26华新K1", sec_full_name: full1, issuer_name: issuer, bond_matu: "2Y", iss_start_date: "2026-12-15", new_coup_rate: 0 },
+    { security_id: "246498.SH", sec_short_name: "26华新K2", sec_full_name: full2, issuer_name: issuer, bond_matu: "5Y", iss_start_date: "2026-12-15", new_coup_rate: 0 },
+  ];
+  const basicCalls = [];
+  globalThis.fetch = async (url, init) => {
+    const href = String(url);
+    const req = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = { list: [] };
+    if (href.includes("/bond/basic-info/info")) {
+      basicCalls.push(req);
+      data = basicCatalog.filter((row) =>
+        (req.secShortNameList?.includes(row.sec_short_name))
+        || (req.securityIdList?.includes(row.security_id)));
+    } else if (href.includes("/bond/primary/data")) {
+      // Real DM /bond/primary/data schema has NO sec_full_name field and returns epoch-ms dates.
+      data = {
+        list: [
+          { security_id: "246497.SH", sec_short_name: "26华新K1", issuer_full_name: issuer, bond_issue_tenor: "2Y", plan_issue_amount: 75000, subscribe_rate: "1.2-2.2", subscribe_date: subMs, issue_start_date: startMs },
+          { security_id: "246498.SH", sec_short_name: "26华新K2", issuer_full_name: issuer, bond_issue_tenor: "5Y", plan_issue_amount: 75000, subscribe_rate: "1.5-2.5", subscribe_date: subMs, issue_start_date: startMs },
+        ],
+      };
+    } else if (href.includes("/company/basic-info/info")) {
+      data = [{ com_full_name: issuer }];
+    }
+    return Response.json({ data: __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret) });
+  };
+  try {
+    for (const extra of [{ shortName: "26华新K1", stage: "core", scope: "intake" }, { shortName: "26华新K1" }]) {
+      const res = await onRequestGet({
+        env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret, BOND_DATA_SOURCE_MODE: "dm" },
+        request: new Request(`http://127.0.0.1/api/dm/lookup?${new URLSearchParams({ ...extra, startDate: "2026-12-01", endDate: "2026-12-20" })}`, {
+          headers: { Authorization: "Bearer pw", "X-Bond-Data-Source": "dm" },
+        }),
+      });
+      const payload = await res.json();
+      assert.equal(res.status, 200);
+      assert.equal(payload.ok, true);
+      assert.deepEqual(payload.issueGroup.tranches.map((t) => t.shortName), ["26华新K1", "26华新K2"]);
+      assert.deepEqual(payload.issueGroup.tranches.map((t) => t.tenor), ["2Y", "5Y"]);
+      assert.deepEqual(payload.issueGroup.tranches.map((t) => t.inquiryRange), ["1.2-2.2", "1.5-2.5"]);
+      assert.deepEqual(payload.issueGroup.tranches.map((t) => t.planScale), [7.5, 7.5]);
+    }
+    assert.ok(basicCalls.some((c) => Array.isArray(c.secShortNameList) && c.secShortNameList.includes("26华新K2") && Array.isArray(c.fieldNames) && c.fieldNames.includes("secFullName")));
+    assert.equal(basicCalls.some((c) => Array.isArray(c.securityIdList) && c.securityIdList.includes("246498.SH")), false, "parallel prefetch should eliminate follow-up securityIdList hydration RTT");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // When K1 fullName has no explicit (品种一) marker, Pass 1 still hydrates K2 by securityIdList with lightweight fieldNames.
+  const unmarkedFull = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)`;
+  const hydrateCalls = [];
+  globalThis.fetch = async (url, init) => {
+    const href = String(url);
+    const req = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = { list: [] };
+    if (href.includes("/bond/basic-info/info")) {
+      hydrateCalls.push(req);
+      data = [
+        { security_id: "246497.SH", sec_short_name: "26华新K1", sec_full_name: unmarkedFull, issuer_name: issuer, bond_matu: "2Y", iss_start_date: "2026-12-15" },
+        { security_id: "246498.SH", sec_short_name: "26华新K2", sec_full_name: unmarkedFull, issuer_name: issuer, bond_matu: "5Y", iss_start_date: "2026-12-15" },
+      ].filter((row) => req.secShortNameList?.includes(row.sec_short_name) || req.securityIdList?.includes(row.security_id));
+    } else if (href.includes("/bond/primary/data")) {
+      data = {
+        list: [
+          { security_id: "246497.SH", sec_short_name: "26华新K1", issuer_full_name: issuer, bond_issue_tenor: "2Y", plan_issue_amount: 75000, subscribe_rate: "1.2-2.2", subscribe_date: subMs, issue_start_date: startMs },
+          { security_id: "246498.SH", sec_short_name: "26华新K2", issuer_full_name: issuer, bond_issue_tenor: "5Y", plan_issue_amount: 75000, subscribe_rate: "1.5-2.5", subscribe_date: subMs, issue_start_date: startMs },
+        ],
+      };
+    }
+    return Response.json({ data: __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret) });
+  };
+  try {
+    const res = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret, BOND_DATA_SOURCE_MODE: "dm" },
+      request: new Request(`http://127.0.0.1/api/dm/lookup?${new URLSearchParams({ shortName: "26华新K1", stage: "core", scope: "intake", startDate: "2026-12-01", endDate: "2026-12-20" })}`, {
+        headers: { Authorization: "Bearer pw", "X-Bond-Data-Source": "dm" },
+      }),
+    });
+    const payload = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(payload.ok, true);
+    assert.deepEqual(payload.issueGroup.tranches.map((t) => t.shortName), ["26华新K1", "26华新K2"]);
+    assert.ok(hydrateCalls.some((c) => Array.isArray(c.securityIdList) && c.securityIdList.includes("246498.SH") && Array.isArray(c.fieldNames) && c.fieldNames.includes("secFullName")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("DM mode probes basic-info/info for sibling K2 when primary/data omits K2 but K1 has (品种一), and rejects different-period K2", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  const issuer = "华新建材集团股份有限公司";
+  const full1 = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种一)`;
+  const full2Same = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种二)`;
+  const full2Diff = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第二期)(品种二)`;
+
+  // (a) primary/data returns only K1; basic-info/info has K2 for same period -> discovers K2.
+  globalThis.fetch = async (url, init) => {
+    const href = String(url);
+    const req = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = { list: [] };
+    if (href.includes("/bond/basic-info/info")) {
+      const catalog = [
+        { security_id: "246497.SH", sec_short_name: "26华新K1", sec_full_name: full1, issuer_name: issuer, bond_matu: "2Y", iss_start_date: "2026-12-15" },
+        { security_id: "246498.SH", sec_short_name: "26华新K2", sec_full_name: full2Same, issuer_name: issuer, bond_matu: "5Y", iss_start_date: "2026-12-15" },
+      ];
+      data = catalog.filter((row) => req.secShortNameList?.includes(row.sec_short_name));
+    } else if (href.includes("/bond/primary/data")) {
+      data = { list: [{ security_id: "246497.SH", sec_short_name: "26华新K1", issuer_full_name: issuer, bond_issue_tenor: "2Y", issue_start_date: "2026-12-15" }] };
+    }
+    return Response.json({ data: __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret) });
+  };
+  try {
+    const res = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret, BOND_DATA_SOURCE_MODE: "dm" },
+      request: new Request(`http://127.0.0.1/api/dm/lookup?${new URLSearchParams({ shortName: "26华新K1", startDate: "2026-12-01", endDate: "2026-12-20" })}`, {
+        headers: { Authorization: "Bearer pw", "X-Bond-Data-Source": "dm" },
+      }),
+    });
+    const payload = await res.json();
+    assert.equal(payload.ok, true);
+    assert.deepEqual(payload.issueGroup.tranches.map((t) => t.shortName), ["26华新K1", "26华新K2"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // (b) primary/data has K1+K2 (no sec_full_name), hydration reveals K2 is (第二期) -> must NOT merge.
+  globalThis.fetch = async (url, init) => {
+    const href = String(url);
+    const req = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = { list: [] };
+    if (href.includes("/bond/basic-info/info")) {
+      const catalog = [
+        { security_id: "246497.SH", sec_short_name: "26华新K1", sec_full_name: full1, issuer_name: issuer, bond_matu: "2Y", iss_start_date: "2026-12-15" },
+        { security_id: "246498.SH", sec_short_name: "26华新K2", sec_full_name: full2Diff, issuer_name: issuer, bond_matu: "5Y", iss_start_date: "2026-12-15" },
+      ];
+      data = catalog.filter((row) => req.secShortNameList?.includes(row.sec_short_name) || req.securityIdList?.includes(row.security_id));
+    } else if (href.includes("/bond/primary/data")) {
+      data = {
+        list: [
+          { security_id: "246497.SH", sec_short_name: "26华新K1", issuer_full_name: issuer, bond_issue_tenor: "2Y", issue_start_date: "2026-12-15" },
+          { security_id: "246498.SH", sec_short_name: "26华新K2", issuer_full_name: issuer, bond_issue_tenor: "5Y", issue_start_date: "2026-12-15" },
+        ],
+      };
+    }
+    return Response.json({ data: __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret) });
+  };
+  try {
+    const res = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret, BOND_DATA_SOURCE_MODE: "dm" },
+      request: new Request(`http://127.0.0.1/api/dm/lookup?${new URLSearchParams({ shortName: "26华新K1", startDate: "2026-12-01", endDate: "2026-12-20" })}`, {
+        headers: { Authorization: "Bearer pw", "X-Bond-Data-Source": "dm" },
+      }),
+    });
+    const payload = await res.json();
+    assert.equal(payload.ok, true);
+    assert.equal(payload.issueGroup, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("auto mode merges DM epoch-ms primary/data (without sec_full_name) with QB creditBondIssueInfo secFullName for 26华新K1/K2", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "1234567890abcdef";
+  const issuer = "华新建材集团股份有限公司";
+  const full1 = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种一)`;
+  const full2 = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种二)`;
+  const startMs = Date.parse("2026-12-15T00:00:00+08:00");
+  const subMs = Date.parse("2026-12-14T00:00:00+08:00");
+  globalThis.fetch = async (url, init) => {
+    const href = String(url);
+    if (href.includes("qeubee.cn")) {
+      const parsed = new URL(href);
+      const api = parsed.pathname.split("/").at(-1);
+      if (api === "creditBondIssueInfo") {
+        const rows = [
+          { sec_shrt_nm: "26华新K1", sec_full_nm: full1, ss_sec_code: "246497.SH", inst_nm: issuer, iss_strt_dt: 20261215, sec_trm: "2Y", bid_low_lim: 1.2, bid_upr_lim: 2.2, pln_iss_sz: "7.5亿", sts: "发行中" },
+          { sec_shrt_nm: "26华新K2", sec_full_nm: full2, ss_sec_code: "246498.SH", inst_nm: issuer, iss_strt_dt: 20261215, sec_trm: "5Y", bid_low_lim: 1.5, bid_upr_lim: 2.5, pln_iss_sz: "7.5亿", sts: "发行中" },
+        ];
+        if (parsed.searchParams.get("iss_strt_dt") === "20261215") return Response.json({ code: 200, data: rows });
+        const sn = parsed.searchParams.get("sec_shrt_nm");
+        return Response.json({ code: 200, data: rows.filter((r) => r.sec_shrt_nm === sn) });
+      }
+      return Response.json({ code: 200, data: [] });
+    }
+    const req = JSON.parse(__test__.sm4DecryptFromBase64Url(init.body, secret));
+    let data = { list: [] };
+    if (href.includes("/bond/basic-info/info")) {
+      data = [
+        { security_id: "246497.SH", sec_short_name: "26华新K1", sec_full_name: full1, issuer_name: issuer, bond_matu: "2Y", iss_start_date: "2026-12-15", new_coup_rate: 0 },
+      ].filter((r) => req.secShortNameList?.includes(r.sec_short_name));
+    } else if (href.includes("/bond/primary/data")) {
+      data = {
+        list: [
+          { security_id: "246497.SH", sec_short_name: "26华新K1", issuer_full_name: issuer, bond_issue_tenor: "2Y", plan_issue_amount: 75000, subscribe_rate: "1.2-2.2", subscribe_date: subMs, issue_start_date: startMs },
+          { security_id: "246498.SH", sec_short_name: "26华新K2", issuer_full_name: issuer, bond_issue_tenor: "5Y", plan_issue_amount: 75000, subscribe_rate: "1.5-2.5", subscribe_date: subMs, issue_start_date: startMs },
+        ],
+      };
+    } else if (href.includes("/company/basic-info/info")) {
+      data = [{ com_full_name: issuer }];
+    }
+    return Response.json({ data: __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret) });
+  };
+  try {
+    const res = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret, QB_ACCESS_KEY: "qb-secret", BOND_DATA_SOURCE_MODE: "auto" },
+      request: new Request(`http://127.0.0.1/api/dm/lookup?${new URLSearchParams({ shortName: "26华新K1", stage: "core", scope: "intake", startDate: "2026-12-01", endDate: "2026-12-20" })}`, {
+        headers: { Authorization: "Bearer pw", "X-Bond-Data-Source": "auto" },
+      }),
+    });
+    const payload = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(payload.ok, true);
+    assert.deepEqual(payload.issueGroup.tranches.map((t) => t.shortName), ["26华新K1", "26华新K2"]);
+    assert.deepEqual(payload.issueGroup.tranches.map((t) => t.tenor), ["2Y", "5Y"]);
+    assert.deepEqual(payload.issueGroup.tranches.map((t) => t.inquiryRange), ["1.2-2.2", "1.5-2.5"]);
+    assert.deepEqual(payload.issueGroup.tranches.map((t) => t.planScale), [7.5, 7.5]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

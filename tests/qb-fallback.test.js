@@ -311,3 +311,37 @@ test('per-request DM transport circuit-breaker skips DM on remaining paths after
   assert.equal(dmCalls, 2);
   assert.equal(companyRes[0].comFullName, '测试有限公司');
 });
+
+test('mergeRows aligns DM epoch-ms primary/data dates with QB ISO dates and merges secFullName onto the DM row', () => {
+  const primaryPath = root + 'bond/primary/data';
+  const startMs = Date.parse('2026-12-15T00:00:00+08:00');
+  const dmRow = {
+    security_id: '246498.SH',
+    sec_short_name: '26华新K2',
+    issuer_full_name: '华新建材集团股份有限公司',
+    issue_start_date: startMs,
+    subscribe_date: Date.parse('2026-12-14T00:00:00+08:00'),
+    bond_issue_tenor: '5Y',
+    plan_issue_amount: 75000,
+    subscribe_rate: '1.5-2.5',
+  };
+  const qbRow = {
+    securityId: '246498.SH',
+    secShortName: '26华新K2',
+    secFullName: '华新建材集团股份有限公司2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种二)',
+    issuerFullName: '华新建材集团股份有限公司',
+    issueStartDate: '2026-12-15',
+    bondIssueTenor: '5Y',
+    planIssueAmount: 75000,
+    subscribeRate: '1.5-2.5',
+    _qb: { apiNames: ['creditBondIssueInfo'], date: '2026-12-15', fieldMap: { secFullName: 'sec_full_nm' }, units: {} },
+  };
+  const merged = mergeRows(primaryPath, [dmRow], [qbRow]);
+  assert.equal(merged.length, 1, 'DM epoch-ms row and QB ISO-date row must merge into one row');
+  assert.equal(merged[0].security_id, '246498.SH');
+  assert.equal(merged[0].secFullName, qbRow.secFullName);
+  assert.equal(merged[0].plan_issue_amount, 75000);
+  assert.equal(merged[0].subscribe_rate, '1.5-2.5');
+  assert.equal(merged[0]._fieldSources.secFullName, 'QB');
+  assert.equal(merged[0]._fieldSources.plan_issue_amount, 'DM');
+});
