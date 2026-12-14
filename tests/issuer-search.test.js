@@ -53,3 +53,20 @@ test("also searches stored aliases and linked branches", () => {
   assert.equal(searchIssuerIndex(index, "qingdaofenhang")[0].issuer.id, "qingdao");
   assert.deepEqual(searchIssuerIndex(index, "not-a-real-issuer"), []);
 });
+
+test("also searches issuers by 18-char societyCode", () => {
+  const index = buildIssuerSearchIndex([
+    ...issuers,
+    {
+      id: "huaxin",
+      legalName: "华新建材集团股份有限公司",
+      aliases: ["华新水泥股份有限公司", "华新"],
+      societyCode: "914200007068068827",
+      linkedBranch: "武汉分行",
+    },
+  ], globalThis.pinyinPro.pinyin);
+
+  assert.equal(searchIssuerIndex(index, "914200007068068827")[0].issuer.id, "huaxin");
+  assert.equal(searchIssuerIndex(index, "914200007068")[0].issuer.id, "huaxin");
+  assert.equal(searchIssuerIndex(index, "华新水泥")[0].issuer.id, "huaxin");
+});

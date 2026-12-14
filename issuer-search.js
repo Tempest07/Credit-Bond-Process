@@ -11,6 +11,7 @@ export function buildIssuerSearchIndex(issuers = [], pinyin = globalThis.pinyinP
       const sources = [
         issuer.legalName,
         ...(issuer.aliases || []),
+        issuer.societyCode,
         issuer.linkedBranch || issuer.defaultBranch,
       ].map((value) => String(value || "").trim()).filter(Boolean);
       return {

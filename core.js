@@ -1,4 +1,4 @@
-import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261214v555312142236";
+import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261214v5554";
 
 export const DEFAULT_STATE = {
   version: 5,
@@ -1055,10 +1055,25 @@ export function findIssuer(query, issuers = []) {
     .sort((left, right) => right.score - left.score || right.alias.length - left.alias.length)[0]?.issuer || null;
 }
 
+export function normalizeSocietyCode(value = "") {
+  const cleaned = String(value || "").trim().replace(/\s+/g, "").toUpperCase();
+  return /^[0-9A-Z]{18}$/.test(cleaned) ? cleaned : "";
+}
+
+export function findIssuerBySocietyCode(societyCode, issuers = []) {
+  const code = normalizeSocietyCode(societyCode);
+  if (!code) return null;
+  const matches = (issuers || []).filter((issuer) => normalizeSocietyCode(issuer?.societyCode) === code);
+  return matches.length === 1 ? matches[0] : null;
+}
+
 // An explicit issuer identity is stronger than a bond nickname. Only a whole
-// normalized legal name or registered former-name/alias may resolve it. Do not
-// let short substrings (e.g. 海控 inside 左海控股) authorize another issuer.
-export function findIssuerByIdentity(name, issuers = []) {
+// normalized legal name, registered former-name/alias, or unique 18-char USCC
+// may resolve it. Do not let short substrings (e.g. 海控 inside 左海控股)
+// authorize another issuer.
+export function findIssuerByIdentity(name, issuers = [], options = {}) {
+  const bySocietyCode = findIssuerBySocietyCode(options?.societyCode, issuers);
+  if (bySocietyCode) return bySocietyCode;
   const identity = compactIssuerText(name);
   if (!identity) return null;
   const legalMatches = issuers.filter((issuer) => compactIssuerText(issuer.legalName) === identity);
@@ -1077,9 +1092,102 @@ export function matchProjectIssuer(project = {}, issuers = []) {
       if (matchedEnhancer) return matchedEnhancer;
     }
   }
-  return String(project?.issuerName || "").trim()
-    ? findIssuerByIdentity(project.issuerName, issuers)
+  const hasExplicitIdentity = Boolean(
+    normalizeSocietyCode(project?.societyCode) || String(project?.issuerName || "").trim(),
+  );
+  return hasExplicitIdentity
+    ? findIssuerByIdentity(project?.issuerName || "", issuers, { societyCode: project?.societyCode || "" })
     : findIssuer(project?.shortName || "", issuers);
+}
+
+export function renameIssuerPreservingAliases(issuer, nextLegalName, options = {}) {
+  if (!issuer || typeof issuer !== "object") throw new Error("待更名的主体不存在。");
+  const trimmedNewName = String(nextLegalName || "").trim();
+  if (!trimmedNewName) throw new Error("主体正式名称不能为空。");
+  const oldLegalName = String(issuer.legalName || "").trim();
+  const newKey = compactIssuerText(trimmedNewName);
+  const oldKey = compactIssuerText(oldLegalName);
+  const mergedAliases = [];
+  const seen = new Set();
+  const pushAlias = (value) => {
+    const text = String(value || "").trim();
+    const key = compactIssuerText(text);
+    if (!text || !key || key === newKey || seen.has(key)) return;
+    seen.add(key);
+    mergedAliases.push(text);
+  };
+  if (oldLegalName && oldKey && oldKey !== newKey) pushAlias(oldLegalName);
+  for (const alias of issuer.aliases || []) pushAlias(alias);
+  const nextSocietyCode = normalizeSocietyCode(options?.societyCode) || normalizeSocietyCode(issuer.societyCode);
+  return normalizeIssuer({
+    ...issuer,
+    legalName: trimmedNewName,
+    aliases: mergedAliases,
+    societyCode: nextSocietyCode,
+  });
+}
+
+const FORMAL_ISSUER_NAME_PATTERN = /(公司|集团|银行|中心|局|院|社|行|协会|委员会|合伙企业)$/u;
+
+export function detectIssuerRenameCandidate(project = {}, issuer = null, options = {}) {
+  if (!issuer?.id || !issuer?.legalName) return null;
+  if (isAbsProject(project)) return null;
+  const newLegalName = String(project?.issuerName || "").trim();
+  if (!newLegalName || issuerTextLength(compactIssuerText(newLegalName)) < 4 || !isSpecificIssuerAlias(newLegalName)) {
+    return null;
+  }
+  const newKey = compactIssuerText(newLegalName);
+  const oldKey = compactIssuerText(issuer.legalName);
+  if (!newKey || !oldKey || newKey === oldKey) return null;
+  const alreadyAlias = (issuer.aliases || []).some((alias) => compactIssuerText(alias) === newKey);
+  if (alreadyAlias) return null;
+
+  const projCode = normalizeSocietyCode(project?.societyCode);
+  const issuerCode = normalizeSocietyCode(issuer?.societyCode);
+  if (projCode && issuerCode && projCode !== issuerCode) return null;
+
+  const matchedBySocietyCode = Boolean(projCode && issuerCode && projCode === issuerCode);
+  if (!matchedBySocietyCode && !(options?.allowWithoutMatchingCode === true && FORMAL_ISSUER_NAME_PATTERN.test(newLegalName))) {
+    return null;
+  }
+  return {
+    issuerId: issuer.id,
+    oldLegalName: issuer.legalName,
+    newLegalName,
+    societyCode: projCode || issuerCode,
+    matchedBySocietyCode,
+  };
+}
+
+export function issuerSearchTerms(issuer = {}) {
+  if (!issuer || typeof issuer !== "object") return [];
+  return [...new Set([
+    issuer.legalName,
+    ...(issuer.aliases || []),
+    normalizeSocietyCode(issuer.societyCode),
+    issuer.linkedBranch || issuer.defaultBranch,
+  ].map((value) => String(value || "").trim()).filter(Boolean))];
+}
+
+export function projectSearchHaystack(project = {}, issuers = []) {
+  const linkedById = isAbsProject(project) && project?.absInfo?.creditEnhancementIssuerId
+    ? (issuers || []).find((item) => item.id === project.absInfo.creditEnhancementIssuerId) || null
+    : null;
+  const linkedIssuer = linkedById || matchProjectIssuer(project, issuers);
+  const parts = [
+    project?.shortName,
+    ...(project?.shortNames || []),
+    project?.issuerName,
+    normalizeSocietyCode(project?.societyCode),
+    project?.branch,
+    project?.leadUnderwriter,
+    ...(linkedIssuer ? [
+      linkedIssuer.legalName,
+      ...(linkedIssuer.aliases || []),
+      normalizeSocietyCode(linkedIssuer.societyCode),
+    ] : []),
+  ].map((value) => String(value || "").trim()).filter(Boolean);
+  return parts.join(" ").toLowerCase();
 }
 
 export function buildBondFullName(shortName, legalName, project = {}) {
@@ -1801,6 +1909,7 @@ export function normalizeIssuer(input) {
     id: input.id || crypto.randomUUID(),
     legalName: String(input.legalName || "").trim(),
     aliases: [...new Set((input.aliases || []).map((value) => String(value).trim()).filter(Boolean))],
+    societyCode: normalizeSocietyCode(input.societyCode),
     linkedBranch,
     defaultBranch: linkedBranch,
     enterpriseType: ["央企", "地方国企", "民营企业", "其他"].includes(input.enterpriseType) ? input.enterpriseType : "",
@@ -1968,8 +2077,12 @@ function normalizeApprovalMatchText(value) {
 }
 
 export function upsertIssuer(state, input) {
-  const issuer = normalizeIssuer(input);
   const issuers = [...(state.issuers || [])];
+  const existing = input?.id ? issuers.find((item) => item.id === input.id) : null;
+  const mergedInput = existing && input?.societyCode === undefined
+    ? { ...input, societyCode: existing.societyCode }
+    : input;
+  const issuer = normalizeIssuer(mergedInput);
   const index = issuers.findIndex((item) => item.id === issuer.id);
   if (index >= 0) issuers[index] = issuer;
   else issuers.push(issuer);
@@ -1988,9 +2101,10 @@ export function mergeImportedIssuers(state, importedIssuers = []) {
   for (const input of ordered) {
     const incoming = normalizeIssuer(input);
     const aliases = new Set([incoming.legalName, ...incoming.aliases]);
-    const existingIndex = next.issuers.findIndex((issuer) =>
-      [issuer.legalName, ...(issuer.aliases || [])].some((value) => aliases.has(value)),
-    );
+    const existingIndex = next.issuers.findIndex((issuer) => (
+      (incoming.societyCode && normalizeSocietyCode(issuer.societyCode) === incoming.societyCode)
+      || [issuer.legalName, ...(issuer.aliases || [])].some((value) => aliases.has(value))
+    ));
 
     if (existingIndex < 0) {
       next.issuers.push(incoming);
@@ -1998,10 +2112,13 @@ export function mergeImportedIssuers(state, importedIssuers = []) {
     }
 
     const existing = next.issuers[existingIndex];
+    const preservedSocietyCode = incoming.societyCode || normalizeSocietyCode(existing.societyCode);
     const existingRank = numberOrNull(existing.credit?.sourceRank);
     const incomingRank = numberOrNull(incoming.credit?.sourceRank);
     if (existingRank !== null && incomingRank !== null && incomingRank < existingRank) {
-      next.issuers[existingIndex] = { ...incoming, id: existing.id };
+      next.issuers[existingIndex] = { ...incoming, id: existing.id, societyCode: preservedSocietyCode };
+    } else if (preservedSocietyCode && !normalizeSocietyCode(existing.societyCode)) {
+      next.issuers[existingIndex] = { ...existing, societyCode: preservedSocietyCode };
     }
   }
 

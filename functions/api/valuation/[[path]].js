@@ -42,6 +42,18 @@ export async function onRequest(context) {
           if (typeof value !== 'string' || value.length > 300) throw new Error();
           target[k] = value.trim();
         }
+        if (input.target?.issuerAliases !== undefined) {
+          if (!Array.isArray(input.target.issuerAliases) || input.target.issuerAliases.length > 20) throw new Error();
+          const aliases = [];
+          for (const rawAlias of input.target.issuerAliases) {
+            if (typeof rawAlias !== 'string' || rawAlias.length > 120) throw new Error();
+            const trimmed = rawAlias.trim();
+            if (trimmed && !aliases.includes(trimmed)) aliases.push(trimmed);
+          }
+          target.issuerAliases = aliases;
+        } else {
+          target.issuerAliases = [];
+        }
         if (!target.issuerName || !target.shortName || !target.durationText) throw new Error();
         body = { target };
       } else if (action === 'feedback') {

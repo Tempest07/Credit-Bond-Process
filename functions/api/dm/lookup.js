@@ -3030,12 +3030,14 @@ function projectShortNames(project) {
 }
 
 function matchIssuerForRating(normalized, issuers) {
-  if (String(normalized?.issuerName || "").trim()) {
-    const issuer = findIssuerByIdentity(normalized.issuerName, issuers);
+  const issuerName = String(normalized?.issuerName || "").trim();
+  const societyCode = String(normalized?.societyCode || "").trim();
+  if (issuerName || societyCode) {
+    const issuer = findIssuerByIdentity(issuerName, issuers, { societyCode });
     return issuer ? {
       ...issuer,
-      matchedBy: normalized.issuerName,
-      matchedTarget: normalized.issuerName,
+      matchedBy: issuerName || societyCode,
+      matchedTarget: issuerName || societyCode,
       matchedRecordType: "issuer",
     } : null;
   }

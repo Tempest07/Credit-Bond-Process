@@ -14,11 +14,14 @@ import {
   calculateAbsTrancheSharePct,
   calculateSuggestion,
   compactSelectedAbsShortNames,
+  detectIssuerRenameCandidate,
   determineApprover,
   durationParts,
   durationToDays,
   expandCombinedShortNames,
   findIssuer,
+  findIssuerByIdentity,
+  findIssuerBySocietyCode,
   floorAbsInvestmentAmount,
   floorInvestmentAmount,
   generateOpinion,
@@ -26,6 +29,7 @@ import {
   inferAbsExpectedMaturityDate,
   inferAbsExpectedTermFromDates,
   isSubordinateAbsTranche,
+  issuerSearchTerms,
   linkAbsCreditApprovalToProject,
   matchProjectIssuer,
   formatProjectValuationSummary,
@@ -33,10 +37,14 @@ import {
   normalizeGuaranteeInfo,
   normalizeIssuer,
   normalizeRatingAgency,
+  normalizeSocietyCode,
   parseProjectBrief,
+  projectSearchHaystack,
+  renameIssuerPreservingAliases,
   replaceProjectWithDmLookup,
   splitProjectBriefs,
   upsertAbsCreditApproval,
+  upsertIssuer,
 } from "../core.js";
 
 test("investment amounts floor to 1000万元 without losing exact floating-point boundaries", () => {
@@ -1227,4 +1235,119 @@ test("multi-tranche ABS writes per-tranche application and recommendation amount
   assert.equal(breached.suggestion.applicationAmount, 1);
   assert.equal(breached.suggestion.amountRatioConflict, true);
   assert.ok(breached.warnings.some((w) => w.startsWith("ABS申请或建议金额") && w.includes("优先A1级上限0.48亿元")));
+});
+
+test("normalizeSocietyCode validates 18-char USCC and rejects QB institution codes or placeholders", () => {
+  assert.equal(normalizeSocietyCode(" 91420000 706806882x "), "91420000706806882X");
+  assert.equal(normalizeSocietyCode("914200001234567890"), "914200001234567890");
+  assert.equal(normalizeSocietyCode("H000168"), "");
+  assert.equal(normalizeSocietyCode("待补"), "");
+  assert.equal(normalizeSocietyCode(""), "");
+  assert.equal(normalizeSocietyCode("91420000-123456789"), "");
+});
+
+test("societyCode persists on issuers and matches renamed issuers without guessing on ambiguity or ABS enhancers", () => {
+  const uscc = "914200007068068827";
+  const oldIssuer = normalizeIssuer({
+    id: "huaxin-1",
+    legalName: "华新水泥股份有限公司",
+    aliases: ["华新"],
+    societyCode: uscc,
+    linkedBranch: "武汉分行",
+    credit: { approvedAmount: 6, approvedRatio: 30, investmentTermText: "3年" },
+  });
+  assert.equal(oldIssuer.societyCode, uscc);
+
+  // Renamed project with completely new issuerName matches via unique societyCode
+  const renamedProject = {
+    shortName: "26华新K1",
+    issuerName: "华新建材集团股份有限公司",
+    societyCode: uscc,
+  };
+  assert.equal(matchProjectIssuer(renamedProject, [oldIssuer])?.id, "huaxin-1");
+  assert.equal(findIssuerByIdentity("华新建材集团股份有限公司", [oldIssuer], { societyCode: uscc })?.id, "huaxin-1");
+
+  // Duplicate societyCode must never guess
+  const dup = normalizeIssuer({ id: "huaxin-2", legalName: "重复测试主体有限公司", societyCode: uscc });
+  assert.equal(findIssuerBySocietyCode(uscc, [oldIssuer, dup]), null);
+  assert.equal(findIssuerByIdentity("完全无关名称有限公司", [oldIssuer, dup], { societyCode: uscc }), null);
+
+  // ABS project societyCode belongs to originator, never mis-matches enhancer
+  const absOriginator = normalizeIssuer({ id: "abs-orig", legalName: "甲租赁有限公司", societyCode: "913100001111111111" });
+  const absEnhancer = normalizeIssuer({ id: "abs-enh", legalName: "乙集团有限公司", societyCode: "913100002222222222" });
+  const absProject = {
+    instrumentType: "ABS",
+    shortName: "26甲租A1",
+    issuerName: "甲租赁有限公司",
+    societyCode: "913100001111111111",
+    absInfo: { creditEnhancementParty: "乙集团有限公司" },
+  };
+  assert.equal(matchProjectIssuer(absProject, [absOriginator, absEnhancer])?.id, "abs-enh");
+
+  // upsertIssuer preserves existing societyCode when partial update omits societyCode
+  const stateWithIssuer = { issuers: [oldIssuer] };
+  const afterPartial = upsertIssuer(stateWithIssuer, { id: "huaxin-1", legalName: "华新水泥股份有限公司", linkedBranch: "武汉分行" });
+  assert.equal(afterPartial.issuers[0].societyCode, uscc);
+  const afterExplicitClear = upsertIssuer(stateWithIssuer, { id: "huaxin-1", legalName: "华新水泥股份有限公司", societyCode: "" });
+  assert.equal(afterExplicitClear.issuers[0].societyCode, "");
+});
+
+test("renameIssuerPreservingAliases, detectIssuerRenameCandidate, and projectSearchHaystack handle issuer renames end-to-end", () => {
+  const uscc = "914200007068068827";
+  const issuer = normalizeIssuer({
+    id: "huaxin-1",
+    legalName: "华新水泥股份有限公司",
+    aliases: ["华新", "25华新K2"],
+    societyCode: uscc,
+    linkedBranch: "武汉分行",
+    credit: { approvedAmount: 6, approvedRatio: 30, investmentTermText: "3年" },
+  });
+
+  // Detect rename when USCC matches and legalName changed
+  const candidate = detectIssuerRenameCandidate({
+    shortName: "26华新K1",
+    issuerName: "华新建材集团股份有限公司",
+    societyCode: uscc,
+  }, issuer);
+  assert.deepEqual(candidate, {
+    issuerId: "huaxin-1",
+    oldLegalName: "华新水泥股份有限公司",
+    newLegalName: "华新建材集团股份有限公司",
+    societyCode: uscc,
+    matchedBySocietyCode: true,
+  });
+
+  // Different USCC -> never suggests rename
+  assert.equal(detectIssuerRenameCandidate({
+    shortName: "26其他01",
+    issuerName: "其他集团有限公司",
+    societyCode: "914200009999999999",
+  }, issuer, { allowWithoutMatchingCode: true }), null);
+
+  // ABS project -> never suggests rename
+  assert.equal(detectIssuerRenameCandidate({
+    instrumentType: "ABS",
+    shortName: "26ABS1",
+    issuerName: "完全不同原始权益人有限公司",
+    societyCode: uscc,
+  }, issuer, { allowWithoutMatchingCode: true }), null);
+
+  // Rename preserves id, credit, societyCode, and archives old legalName into aliases
+  const renamed = renameIssuerPreservingAliases(issuer, "华新建材集团股份有限公司", { societyCode: uscc });
+  assert.equal(renamed.id, "huaxin-1");
+  assert.equal(renamed.legalName, "华新建材集团股份有限公司");
+  assert.equal(renamed.societyCode, uscc);
+  assert.equal(renamed.credit.approvedAmount, 6);
+  assert.deepEqual(renamed.aliases, ["华新水泥股份有限公司", "华新", "25华新K2"]);
+  assert.ok(issuerSearchTerms(renamed).includes(uscc));
+
+  // Cross-name ledger search: old project and new project both found under either old or new name or USCC
+  const oldProj = { shortName: "26华新水泥MTN001", issuerName: "华新水泥股份有限公司", branch: "武汉分行" };
+  const newProj = { shortName: "26华新K1/K2", issuerName: "华新建材集团股份有限公司", societyCode: uscc, branch: "武汉分行" };
+  const oldHay = projectSearchHaystack(oldProj, [renamed]);
+  const newHay = projectSearchHaystack(newProj, [renamed]);
+  for (const term of ["华新建材", "华新水泥", "华新", uscc.toLowerCase()]) {
+    assert.ok(oldHay.includes(term), `old project haystack should include ${term}`);
+    assert.ok(newHay.includes(term), `new project haystack should include ${term}`);
+  }
 });

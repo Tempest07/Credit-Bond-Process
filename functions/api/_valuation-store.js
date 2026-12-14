@@ -31,6 +31,50 @@ export function issuerExperienceScope(evidence) {
   ]);
 }
 
+function normalizeValuationSocietyCode(value = "") {
+  const cleaned = String(value || "").trim().replace(/\s+/g, "").toUpperCase();
+  return /^[0-9A-Z]{18}$/.test(cleaned) ? cleaned : "";
+}
+
+function normalizeValuationIssuerKey(value = "") {
+  return String(value || "").replace(/[^\p{Letter}\p{Number}]/gu, "").toUpperCase();
+}
+
+function targetIdentity(target = {}, fallbackName = "", fallbackCode = "", fallbackAliases = []) {
+  const societyCode = normalizeValuationSocietyCode(target?.societyCode || fallbackCode);
+  const names = new Set(
+    [
+      target?.issuerName,
+      fallbackName,
+      ...(Array.isArray(target?.issuerAliases) ? target.issuerAliases : []),
+      ...(Array.isArray(fallbackAliases) ? fallbackAliases : []),
+    ]
+      .map(normalizeValuationIssuerKey)
+      .filter(Boolean),
+  );
+  return { societyCode, names };
+}
+
+function identitiesOverlap(left, right) {
+  if (!left || !right) return false;
+  if (left.societyCode && right.societyCode && left.societyCode === right.societyCode) return true;
+  for (const name of left.names) {
+    if (right.names.has(name)) return true;
+  }
+  return false;
+}
+
+function scopeStructureWithoutIssuerName(serializedScope) {
+  if (typeof serializedScope !== "string" || !serializedScope) return "";
+  try {
+    const parsed = JSON.parse(serializedScope);
+    if (!Array.isArray(parsed) || parsed.length < 2) return "";
+    return JSON.stringify([parsed[0], ...parsed.slice(2)]);
+  } catch {
+    return "";
+  }
+}
+
 export async function ensureValuationSchema(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS valuation_user_state (
     user_id TEXT PRIMARY KEY,
@@ -129,11 +173,32 @@ export function createD1ValuationStore(db, userId) {
       const data = (await readState()).data;
       const scope = experienceScope(evidence);
       const issuerScope = issuerExperienceScope(evidence);
+      const exactStructure = scopeStructureWithoutIssuerName(scope);
+      const issuerStructure = scopeStructureWithoutIssuerName(issuerScope);
+      const currentIdentity = targetIdentity(evidence?.target);
       const isSample = Boolean(evidence.sample);
       const runsById = new Map(data.runs.map((r) => [r.id, r]));
       const resolveIssuerScope = (e) => e.issuerScope || (runsById.get(e.runId)?.evidence ? issuerExperienceScope(runsById.get(e.runId).evidence) : "");
+      const resolveExperienceIdentity = (e) => {
+        const linkedTarget = runsById.get(e.runId)?.evidence?.target || {};
+        return targetIdentity(linkedTarget, e.issuerName, e.societyCode, e.issuerAliases);
+      };
+      const isExactMatch = (e) => {
+        if (e.scope === scope) return true;
+        if (Boolean(e.sample) !== isSample) return false;
+        if (!exactStructure || scopeStructureWithoutIssuerName(e.scope) !== exactStructure) return false;
+        return identitiesOverlap(resolveExperienceIdentity(e), currentIdentity);
+      };
+      const isIssuerMatch = (e) => {
+        if (Boolean(e.sample) !== isSample) return false;
+        const resolvedIssuerScope = resolveIssuerScope(e);
+        if (resolvedIssuerScope === issuerScope) return true;
+        if (!issuerStructure || scopeStructureWithoutIssuerName(resolvedIssuerScope) !== issuerStructure) return false;
+        return identitiesOverlap(resolveExperienceIdentity(e), currentIdentity);
+      };
 
-      const exactScoped = data.experiences.filter((e) => e.scope === scope && e.status === "confirmed");
+      const exactScoped = data.experiences.filter((e) => e.status === "confirmed" && isExactMatch(e));
+      const exactIds = new Set(exactScoped.map((e) => e.id));
       const reviewRequired = exactScoped.filter((e) => e.learningVersion !== 2).length;
       const exactActive = exactScoped.filter((e) => e.learningVersion === 2).map((e) => ({ ...e, _scopeLevel: "exact" }));
 
@@ -141,11 +206,11 @@ export function createD1ValuationStore(db, userId) {
         .filter((e) =>
           e.status === "confirmed"
           && e.learningVersion === 2
-          && e.scope !== scope
-          && Boolean(e.sample) === isSample
-          && resolveIssuerScope(e) === issuerScope,
+          && !exactIds.has(e.id)
+          && isIssuerMatch(e),
         )
         .map((e) => ({ ...e, _scopeLevel: "issuer" }));
+      const issuerMatchedIds = new Set(issuerActive.map((e) => e.id));
 
       const globalActive = isSample
         ? []
@@ -155,13 +220,23 @@ export function createD1ValuationStore(db, userId) {
             && e.learningVersion === 2
             && !e.sample
             && e.scopeLevel === "global"
-            && e.scope !== scope
-            && resolveIssuerScope(e) !== issuerScope,
+            && !exactIds.has(e.id)
+            && !issuerMatchedIds.has(e.id)
+            && !isIssuerMatch(e),
           )
           .map((e) => ({ ...e, _scopeLevel: "global" }));
 
       const combined = [...exactActive.slice(-5), ...issuerActive.slice(-4), ...globalActive.slice(-3)].slice(0, 8);
       const confirmedFeedback = new Set(combined.map((e) => e.feedbackId));
+      const runMatchesScope = (r) => {
+        if (!r?.evidence) return false;
+        const runExact = experienceScope(r.evidence);
+        const runIssuer = issuerExperienceScope(r.evidence);
+        if (runExact === scope || runIssuer === issuerScope) return true;
+        if (!identitiesOverlap(targetIdentity(r.evidence.target), currentIdentity)) return false;
+        return scopeStructureWithoutIssuerName(runExact) === exactStructure
+          || scopeStructureWithoutIssuerName(runIssuer) === issuerStructure;
+      };
       return {
         ...(reviewRequired ? { reviewRequired } : {}),
         experiences: combined.map((e) => ({
@@ -174,7 +249,7 @@ export function createD1ValuationStore(db, userId) {
           .filter((r) =>
             r.status === "complete"
             && Boolean(r.evidence?.sample) === isSample
-            && (experienceScope(r.evidence) === scope || issuerExperienceScope(r.evidence) === issuerScope)
+            && runMatchesScope(r)
             && r.feedback?.some((f) => confirmedFeedback.has(f.id)),
           )
           .slice(-3)
@@ -246,13 +321,19 @@ export function createD1ValuationStore(db, userId) {
 
     addProposal(run, feedback, text) {
       return mutate((data) => {
+        const target = run.evidence?.target || {};
         const experience = {
           id: crypto.randomUUID(),
           runId: run.id,
           feedbackId: feedback.id,
           scope: experienceScope(run.evidence),
           issuerScope: issuerExperienceScope(run.evidence),
-          issuerName: run.evidence.target.issuerName,
+          issuerName: target.issuerName,
+          societyCode: normalizeValuationSocietyCode(target.societyCode),
+          issuerAliases: [...new Set([
+            target.issuerName,
+            ...(Array.isArray(target.issuerAliases) ? target.issuerAliases : []),
+          ].map((s) => String(s || "").trim()).filter(Boolean))].slice(0, 20),
           sample: run.evidence.sample,
           text,
           feedbackReason: feedback.reason,

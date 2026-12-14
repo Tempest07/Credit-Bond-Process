@@ -1,4 +1,4 @@
-import { dataProviderLabel } from './market-data-source.js?v=20261214v555312142236';
+import { dataProviderLabel } from './market-data-source.js?v=20261214v5554';
 
 const DEFAULT_API = './api/valuation/';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -87,9 +87,25 @@ export function resetModelValuationAssist(options = {}) {
 }
 
 export function updateModelValuationAssist(project = {}, issuer = {}, options = {}) {
+  const normKey = value => String(value || '').replace(/[^\p{Letter}\p{Number}]/gu, '').toLowerCase();
+  const projectIssuerName = String(project?.issuerName || '').trim();
+  const issuerLegalName = String(issuer?.legalName || '').trim();
+  const issuerAliasKeys = new Set((issuer?.aliases || []).map(normKey).filter(Boolean));
+  const preferProjectIssuerName = Boolean(
+    projectIssuerName
+    && !issuerAliasKeys.has(normKey(projectIssuerName))
+    && /(公司|集团|银行|中心|局|院|社|行|协会|委员会|合伙企业)$/u.test(projectIssuerName),
+  );
+  const issuerAliases = [...new Set(
+    [projectIssuerName, issuerLegalName, ...(issuer?.aliases || [])]
+      .map(value => String(value || '').trim())
+      .filter(Boolean),
+  )].slice(0, 20);
   const next = {
-    issuerName: issuer?.legalName || project?.issuerName || '',
-    ...Object.fromEntries(['societyCode', 'shortName', 'fullName', 'durationText', 'offeringType', 'venue'].map(k => [k, project?.[k] || ''])),
+    issuerName: (preferProjectIssuerName ? projectIssuerName : '') || issuerLegalName || projectIssuerName || '',
+    societyCode: project?.societyCode || issuer?.societyCode || '',
+    issuerAliases,
+    ...Object.fromEntries(['shortName', 'fullName', 'durationText', 'offeringType', 'venue'].map(k => [k, project?.[k] || ''])),
     hiddenRating: project?.hiddenRating || issuer?.hiddenRating || '',
     subjectRating: project?.subjectRating || issuer?.subjectRating || '',
     enterpriseType: issuer?.enterpriseType || project?.enterpriseType || '',

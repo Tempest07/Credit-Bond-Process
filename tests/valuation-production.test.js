@@ -395,3 +395,72 @@ test('D1 valuation store retrieves 3-tier confirmed experiences across same-issu
   evSample.sample = true;
   assert.equal((await store.learning(evSample)).experiences.length, 0);
 });
+
+test('D1 valuation store carries confirmed experiences across issuer renames via societyCode or issuerAliases', async t => {
+  const db = createTestD1(t);
+  const store = createD1ValuationStore(db, 'user-rename');
+  const uscc = '914200007068068827';
+  const evOld = structuredClone({ ...valuationSample(), sample: false });
+  evOld.target.issuerName = '华新水泥股份有限公司';
+  evOld.target.societyCode = uscc;
+  evOld.targets = [{ years: 3, hasExercise: false, durationText: '3Y' }];
+
+  const run = await store.addRun(evOld, { experiences: [], cases: [] }, 'deepseek-flash');
+  await store.finishRun(run.id, { output: validOutputFor(evOld) });
+  const { feedback } = await store.addFeedback(run.id, { targetIndex: 0, finalYield: 1.75, reason: '华新优先参考交易所同期限科创债估值' });
+  const exp = await store.addProposal(run, feedback, feedback.reason);
+  assert.equal(exp.societyCode, uscc);
+  await store.setExperience(exp.id, { status: 'confirmed', text: feedback.reason, revision: 1 });
+
+  // 1) Renamed issuer matches via same societyCode (even without issuerAliases)
+  const evByCode = structuredClone(evOld);
+  evByCode.target.issuerName = '华新建材集团股份有限公司';
+  evByCode.target.societyCode = uscc;
+  evByCode.target.issuerAliases = [];
+  const codeMatch = await store.learning(evByCode);
+  assert.equal(codeMatch.experiences.length, 1);
+  assert.equal(codeMatch.experiences[0].scopeLevel, 'exact');
+  assert.equal(codeMatch.cases.length, 1);
+
+  // 2) Renamed issuer matches via issuerAliases (even without societyCode)
+  const evByAlias = structuredClone(evOld);
+  evByAlias.target.issuerName = '华新建材集团股份有限公司';
+  evByAlias.target.societyCode = '';
+  evByAlias.target.issuerAliases = ['华新建材集团股份有限公司', '华新水泥股份有限公司'];
+  evByAlias.targets = [{ years: 5, hasExercise: false, durationText: '5Y' }];
+  const aliasMatch = await store.learning(evByAlias);
+  assert.equal(aliasMatch.experiences.length, 1);
+  assert.equal(aliasMatch.experiences[0].scopeLevel, 'issuer');
+
+  // 3) Unrelated issuer never inherits renamed issuer experience
+  const evOther = structuredClone(evOld);
+  evOther.target.issuerName = '完全无关企业股份有限公司';
+  evOther.target.societyCode = '911100009999999999';
+  evOther.target.issuerAliases = [];
+  assert.equal((await store.learning(evOther)).experiences.length, 0);
+
+  // 4) Analyze endpoint validates target.issuerAliases
+  const badCtx = context('analyze', {
+    db,
+    extraEnv: { QB_ACCESS_KEY: 'qb-test-key' },
+    body: { target: { issuerName: '华新建材集团股份有限公司', shortName: '26华新K1', durationText: '2Y', issuerAliases: 'not-an-array' } },
+  });
+  assert.equal((await onRequest(badCtx)).status, 400);
+
+  const okCtx = context('analyze', {
+    db,
+    extraEnv: { QB_ACCESS_KEY: 'qb-test-key' },
+    body: { target: { issuerName: '华新建材集团股份有限公司', societyCode: uscc, issuerAliases: ['华新水泥股份有限公司'], shortName: '26华新K1', durationText: '3Y' } },
+  });
+  let receivedTarget = null;
+  okCtx.collectEvidence = async (_dm, target) => {
+    receivedTarget = target;
+    return evByCode;
+  };
+  okCtx.fetchImpl = async () => new Response(JSON.stringify({
+    choices: [{ message: { content: JSON.stringify({ ...validOutputFor(evByCode), guidanceSpreadBp: 1 }) } }],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const okRes = await onRequest(okCtx);
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(receivedTarget.issuerAliases, ['华新水泥股份有限公司']);
+});

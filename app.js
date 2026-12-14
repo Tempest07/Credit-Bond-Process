@@ -1,29 +1,29 @@
-import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261214v555312142236';
-import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261214v555312142236';
-import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261214v555312142236';
-import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261214v555312142236';
-import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261214v555312142236';
-import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261214v555312142236';
+import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261214v5554';
+import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261214v5554';
+import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261214v5554';
+import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261214v5554';
+import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261214v5554';
+import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261214v5554';
 import {
   configureModelValuationAssist,
   updateModelValuationAssist,
   resetModelValuationAssist,
   refreshModelValuationUi,
-} from './valuation-assistant.js?v=20261214v555312142236';
-import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261214v555312142236';
-import { normalizeLookupPayload } from './bond-identity.js?v=20261214v555312142236';
-import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261214v555312142236';
-import { createProjectTargetNotes } from './project-target-note.js?v=20261214v555312142236';
-import { createProjectOfrActions } from './project-ofr-ui.js?v=20261214v555312142236';
-import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261214v555312142236';
-import { projectIntakeCutoff } from './project-intake-ai.js?v=20261214v555312142236';
-import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261214v555312142236';
-import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261214v555312142236';
-import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261214v555312142236';
-import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261214v555312142236';
-import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261214v555312142236';
-import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261214v555312142236';
-import { initDataSourceControl } from './data-source-control.js?v=20261214v555312142236';
+} from './valuation-assistant.js?v=20261214v5554';
+import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261214v5554';
+import { normalizeLookupPayload } from './bond-identity.js?v=20261214v5554';
+import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261214v5554';
+import { createProjectTargetNotes } from './project-target-note.js?v=20261214v5554';
+import { createProjectOfrActions } from './project-ofr-ui.js?v=20261214v5554';
+import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261214v5554';
+import { projectIntakeCutoff } from './project-intake-ai.js?v=20261214v5554';
+import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261214v5554';
+import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261214v5554';
+import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261214v5554';
+import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261214v5554';
+import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261214v5554';
+import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261214v5554';
+import { initDataSourceControl } from './data-source-control.js?v=20261214v5554';
 import {
   ABS_CREDIT_CODE,
   ABS_CREDIT_SCOPE_PROJECT,
@@ -38,11 +38,13 @@ import {
   buildUnderwriter,
   calculateAbsTrancheSharePct,
   compactSelectedAbsShortNames,
+  detectIssuerRenameCandidate,
   durationParts,
   durationToDays,
   expandCombinedShortNames,
   findIssuer,
   findIssuerByIdentity,
+  findIssuerBySocietyCode,
   floorAbsInvestmentAmount,
   floorInvestmentAmount,
   matchProjectIssuer,
@@ -60,8 +62,11 @@ import {
   normalizeGuaranteeInfo,
   normalizeIssuer,
   normalizeRatingAgency,
+  normalizeSocietyCode,
   parseProjectBrief,
+  projectSearchHaystack,
   removeAbsCreditApproval,
+  renameIssuerPreservingAliases,
   replaceProjectWithDmLookup,
   roundValuationThreeFour,
   computeDefaultGuidancePrice,
@@ -69,7 +74,7 @@ import {
   linkAbsCreditApprovalToProject,
   upsertAbsCreditApproval,
   upsertIssuer,
-} from "./core.js?v=20261214v555312142236";
+} from "./core.js?v=20261214v5554";
 import {
   FTP_TENORS,
   PROJECT_STATUS_OPTIONS,
@@ -99,15 +104,15 @@ import {
   trancheNeedsPayment,
   updateProjectCutoff,
   upsertProject,
-} from "./lifecycle.js?v=20261214v555312142236";
-import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261214v555312142236";
-import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261214v555312142236";
+} from "./lifecycle.js?v=20261214v5554";
+import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261214v5554";
+import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261214v5554";
 import {
   deriveIssuerAlias,
   extractIssuerLegalName,
   parseCreditText,
   parseHistoryText,
-} from "./history-parser.js?v=20261214v555312142236";
+} from "./history-parser.js?v=20261214v5554";
 import {
   buildProtocolTransferLedgerRows,
   excelDateSerialFromLocalDate,
@@ -124,23 +129,23 @@ import {
   removeProtocolTransfer,
   setProtocolTransferStep,
   upsertProtocolTransfer,
-} from "./protocol-transfer.js?v=20261214v555312142236";
+} from "./protocol-transfer.js?v=20261214v5554";
 import {
   BUILTIN_PROTOCOL_TRANSFER_TEMPLATES,
   matchProtocolTransferTemplate,
   protocolTransferTemplateById,
-} from "./protocol-transfer-templates.js?v=20261214v555312142236";
+} from "./protocol-transfer-templates.js?v=20261214v5554";
 import {
   extractProtocolTransferTemplateMetadata,
   patchProtocolTransferDocumentXml,
   protocolTransferApplicationFilename,
   validateProtocolTransferApplication,
-} from "./protocol-transfer-docx.js?v=20261214v555312142236";
+} from "./protocol-transfer-docx.js?v=20261214v5554";
 import {
   buildUnifiedReminders,
   markDailyMailSent,
   normalizeReminderState,
-} from "./reminders.js?v=20261214v555312142236";
+} from "./reminders.js?v=20261214v5554";
 import {
   applySecondaryPendingDraftRows,
   applyCodeMappingText,
@@ -168,11 +173,11 @@ import {
   upsertInventoryPositions,
   upsertSecondaryOrders,
   upsertSecondaryTrades,
-} from "./secondary-inventory.js?v=20261214v555312142236";
+} from "./secondary-inventory.js?v=20261214v5554";
 import {
   TRADE_RECORD_COLUMNS,
   TRADE_RECORD_FORMULA_COLUMNS,
-} from "./trade-record-converter.js?v=20261214v555312142236";
+} from "./trade-record-converter.js?v=20261214v5554";
 import {
   cloneTradeRecordDraftRows,
   createTradeRecordDraftRows,
@@ -183,16 +188,16 @@ import {
   tradeRecordDmRequestRows,
   updateTradeRecordDraftCell,
   validateTradeRecordDraftRows,
-} from "./trade-record-grid.js?v=20261214v555312142236";
+} from "./trade-record-grid.js?v=20261214v5554";
 import {
   applyTradeRecordRowsToState,
   buildTradeRecordRows,
   buildTradeRecordTableText,
-} from "./trade-record-ledger.js?v=20261214v555312142236";
-import { initializeDatePickers } from "./date-picker.js?v=20261214v555312142236";
-import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261214v555312142236";
-import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261214v555312142236";
-import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261214v555312142236";
+} from "./trade-record-ledger.js?v=20261214v5554";
+import { initializeDatePickers } from "./date-picker.js?v=20261214v5554";
+import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261214v5554";
+import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261214v5554";
+import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261214v5554";
 import {
   PROJECT_SCREENSHOT_BRANCHES,
   cleanProjectScreenshotBondFullName,
@@ -201,35 +206,35 @@ import {
   mergeProjectScreenshotOcrPasses,
   parseProjectScreenshotOcrText,
   selectReliableProjectScreenshotSuggestion,
-} from "./project-screenshot-ocr.js?v=20261214v555312142236";
+} from "./project-screenshot-ocr.js?v=20261214v5554";
 import {
   buildProjectScreenshotAnalysisTiles,
   detectProjectScreenshotKeyColumns,
   projectScreenshotLineCoverageMatches,
-} from "./project-screenshot-layout.js?v=20261214v555312142236";
+} from "./project-screenshot-layout.js?v=20261214v5554";
 import {
   inspectProjectScreenshotImageHeader,
   projectScreenshotCompositeBackground,
   projectScreenshotResizeDimensions,
   projectScreenshotResizeRetainsReadableWidth,
-} from "./project-screenshot-image.js?v=20261214v555312142236";
+} from "./project-screenshot-image.js?v=20261214v5554";
 import {
   applyPaymentReceiptArchiveMutation,
   applyPaymentReceiptCoverageMutation,
   buildPaymentReceiptOriginalFileTree,
   buildPaymentReceiptCoverage,
   normalizePaymentReceiptPageGroups,
-} from "./payment-receipts.js?v=20261214v555312142236";
+} from "./payment-receipts.js?v=20261214v5554";
 import {
   buildIssuerSearchIndex,
   searchIssuerIndex,
-} from "./issuer-search.js?v=20261214v555312142236";
+} from "./issuer-search.js?v=20261214v5554";
 import {
   formatStateChangeSummary,
   statePayloadEquals,
-} from "./state-history.js?v=20261214v555312142236";
-import { initializeBondList } from "./bond-list-editor.js?v=20261214v555312142236";
-import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261214v555312142236";
+} from "./state-history.js?v=20261214v5554";
+import { initializeBondList } from "./bond-list-editor.js?v=20261214v5554";
+import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261214v5554";
 
 const LOCAL_BETA = readLocalBetaPolicy(location.hostname, window.__BOND_LOCAL_BETA__);
 const LOCAL_KEY = "credit-bond-process-state-v1";
@@ -5132,6 +5137,11 @@ function bindGenerator() {
     }
   });
   $("#projectDmAssist").addEventListener("click", async (event) => {
+    const syncRenameBtn = event.target.closest("[data-sync-issuer-rename]");
+    if (syncRenameBtn) {
+      syncMatchedIssuerRename(syncRenameBtn.dataset.syncIssuerRename);
+      return;
+    }
     const button = event.target.closest("[data-project-dm-query]");
     if (!button) return;
     const query = button.dataset.projectDmQuery?.trim();
@@ -5158,6 +5168,7 @@ function bindGenerator() {
     project.sourceText = buildDmProjectSourceText(project);
     $("#briefInput").value = project.sourceText;
     fillProjectFields();
+    syncProjectIssuerRenameBanner({ allowWithoutMatchingCode: true });
     syncIssuerPickerSelection();
     regenerate();
   });
@@ -5414,7 +5425,7 @@ function bindGenerator() {
 }
 
 function saveCurrentProject() {
-  const issuer = state.issuers.find((item) => item.id === selectedIssuerId) || null;
+  let issuer = state.issuers.find((item) => item.id === selectedIssuerId) || null;
   if (!project.shortName) {
     showToast("请先解析项目简表，再保存为项目。");
     return;
@@ -5432,6 +5443,9 @@ function saveCurrentProject() {
     return;
   }
   const generated = { ...generateOpinion(project, issuer), opinion: $("#opinionOutput").value };
+  if (typeof maybeBackfillMatchedIssuerSocietyCode === "function") {
+    issuer = maybeBackfillMatchedIssuerSocietyCode(project, issuer, { persist: false }) || issuer;
+  }
   const result = upsertParsedProjectToLedger(project, issuer, generated, newProjectCutoffPreview);
   if (!result) return;
   persistState();
@@ -6300,7 +6314,10 @@ function applyDmLookupToCurrentProject(payload) {
   resetOpinionForDifferentProject(projectPatch);
   project = replaceProjectWithDmLookup(project, projectPatch);
   if (isAbsProject(project)) syncAbsProjectSelectionScope({ updateField: false });
-  const matched = findIssuerForProject(project);
+  const matchedRaw = findIssuerForProject(project);
+  const matched = (typeof maybeBackfillMatchedIssuerSocietyCode === "function"
+    ? maybeBackfillMatchedIssuerSocietyCode(project, matchedRaw)
+    : matchedRaw) || matchedRaw;
   selectedIssuerId = matched?.id || "";
   project = applyIssuerCommonFields(project, matched);
   if (isAbsProject(project)) {
@@ -6326,6 +6343,7 @@ function applyDmLookupToCurrentProject(payload) {
   fillProjectFields();
   renderIssuerOptions();
   regenerate();
+  if (typeof syncProjectIssuerRenameBanner === "function") syncProjectIssuerRenameBanner({ allowWithoutMatchingCode: false });
 }
 
 function applyDmLookupEnrichmentToCurrentProject(payload) {
@@ -6495,6 +6513,10 @@ function applyDmLookupEnrichmentToCurrentProject(payload) {
       if (typeof renderIssuerOptions === "function") renderIssuerOptions();
     }
   }
+  if (changedFields.has("societyCode") && selectedIssuerId && typeof maybeBackfillMatchedIssuerSocietyCode === "function") {
+    const currentMatched = (state.issuers || []).find((item) => item.id === selectedIssuerId) || null;
+    maybeBackfillMatchedIssuerSocietyCode(project, currentMatched);
+  }
 
   if (!changedFields.size && !guarantorChanged && !absChanged) return false;
 
@@ -6546,6 +6568,9 @@ function applyDmLookupEnrichmentToCurrentProject(payload) {
   }
   if (typeof applyProjectRecognitionMarks === "function") applyProjectRecognitionMarks();
   regenerate();
+  if (changedFields.has("societyCode") && typeof syncProjectIssuerRenameBanner === "function") {
+    syncProjectIssuerRenameBanner({ allowWithoutMatchingCode: false });
+  }
   return true;
 }
 
@@ -7459,6 +7484,86 @@ function escapeRegExpForPattern(value = "") {
 
 function findIssuerForProject(projectValue) {
   return matchProjectIssuer(projectValue, state.issuers);
+}
+
+function syncAbsEnhancerNameForIssuer(issuerId, nextLegalName) {
+  if (!issuerId || !nextLegalName || !Array.isArray(state.absCreditApprovals)) return;
+  let touched = false;
+  const nextApprovals = state.absCreditApprovals.map((approval) => {
+    if (approval?.enhancerIssuerId !== issuerId || approval.enhancerName === nextLegalName) return approval;
+    touched = true;
+    return { ...approval, enhancerName: nextLegalName };
+  });
+  if (touched) state = { ...state, absCreditApprovals: nextApprovals };
+}
+
+function maybeBackfillMatchedIssuerSocietyCode(projectValue, matchedIssuer, { persist = true } = {}) {
+  if (!matchedIssuer?.id || isAbsProject(projectValue)) return matchedIssuer;
+  if (normalizeSocietyCode(matchedIssuer.societyCode)) return matchedIssuer;
+  const incomingCode = normalizeSocietyCode(projectValue?.societyCode);
+  if (!incomingCode) return matchedIssuer;
+  const conflict = (state.issuers || []).some(
+    (item) => item.id !== matchedIssuer.id && normalizeSocietyCode(item.societyCode) === incomingCode,
+  );
+  if (conflict) return matchedIssuer;
+  const projectIssuerName = String(projectValue?.issuerName || "").trim();
+  const matchedByName = projectIssuerName
+    ? findIssuerByIdentity(projectIssuerName, [matchedIssuer])
+    : null;
+  if (!matchedByName) return matchedIssuer;
+  const updated = normalizeIssuer({ ...matchedIssuer, societyCode: incomingCode });
+  state = upsertIssuer(state, updated);
+  if (persist && cloudAvailable) persistState({ source: "autosave" });
+  return state.issuers.find((item) => item.id === updated.id) || updated;
+}
+
+function syncProjectIssuerRenameBanner({ allowWithoutMatchingCode = false } = {}) {
+  const output = typeof $ === "function" ? $("#projectDmAssist") : null;
+  if (!output) return;
+  const existingBanner = output.querySelector?.("#projectDmRenameBanner");
+  const matched = (state.issuers || []).find((item) => item.id === selectedIssuerId) || null;
+  const candidate = detectIssuerRenameCandidate(project, matched, { allowWithoutMatchingCode });
+  if (!candidate) {
+    if (existingBanner) existingBanner.remove();
+    return;
+  }
+  output.hidden = false;
+  const html = `
+    <span>主体更名提示：库内“${escapeHtml(candidate.oldLegalName)}”与当前发行人“${escapeHtml(candidate.newLegalName)}”为同一主体</span>
+    <button type="button" class="button primary compact" data-sync-issuer-rename="${escapeAttribute(candidate.issuerId)}">更新主体名称并保留曾用名</button>
+  `;
+  if (existingBanner) {
+    existingBanner.innerHTML = html;
+    return;
+  }
+  const banner = document.createElement("div");
+  banner.id = "projectDmRenameBanner";
+  banner.className = "project-dm-rename-banner";
+  banner.innerHTML = html;
+  output.appendChild(banner);
+}
+
+function syncMatchedIssuerRename(issuerId) {
+  const existing = (state.issuers || []).find((item) => item.id === issuerId) || null;
+  if (!existing) return;
+  const candidate = detectIssuerRenameCandidate(project, existing, { allowWithoutMatchingCode: true });
+  if (!candidate) return;
+  const updated = renameIssuerPreservingAliases(existing, candidate.newLegalName, {
+    societyCode: candidate.societyCode || project?.societyCode || "",
+  });
+  state = upsertIssuer(state, updated);
+  syncAbsEnhancerNameForIssuer(updated.id, updated.legalName);
+  selectedIssuerId = updated.id;
+  persistState();
+  renderIssuerOptions();
+  renderIssuerList();
+  renderAbsCreditEnhancerOptions();
+  renderAbsCreditApprovalList();
+  renderProjectList();
+  syncProjectIssuerRenameBanner({ allowWithoutMatchingCode: false });
+  regenerate();
+  if (batchItems.length) renderBatchResults();
+  showToast(`已更新主体名称为“${updated.legalName}”，曾用名“${candidate.oldLegalName}”已保留。`);
 }
 
 function loadBlankBriefTemplate() {
@@ -8847,7 +8952,7 @@ function scheduleDmValuationAssist(projectValue, issuer) {
   valuationAssistRequestKey = JSON.stringify({
     dataSourceGeneration,
     issuerName,
-    societyCode: projectValue.societyCode || "",
+    societyCode: projectValue.societyCode || issuer?.societyCode || "",
     durationText: projectValue.durationText || "",
     shortName: projectValue.shortName || "",
     fullName: projectValue.fullName || "",
@@ -12327,7 +12432,7 @@ function renderProjectList() {
     .filter((item) => {
       if (!projectMatchesStatusFilter(item, ledgerFilter)) return false;
       if (dateFilter && !projectMatchesDateFilter(item, dateFilter)) return false;
-      return `${item.shortName} ${item.issuerName} ${item.branch} ${item.leadUnderwriter}`.toLowerCase().includes(query);
+      return projectSearchHaystack(item, state.issuers).includes(query);
     })
     .sort(compareProjects);
 
@@ -13794,10 +13899,24 @@ function bindQuickIssuer() {
         showToast(`请先补全主体入库字段：${missing.map((item) => item.label).join("、")}。`);
         return;
       }
-      const issuer = issuerFromDraft(draft);
-      const existing = state.issuers.find((candidate) => candidate.legalName === issuer.legalName);
-      if (existing) issuer.id = existing.id;
+      let issuer = issuerFromDraft(draft);
+      const existing = (draft.id ? state.issuers.find((candidate) => candidate.id === draft.id) : null)
+        || findIssuerBySocietyCode(issuer.societyCode, state.issuers)
+        || state.issuers.find((candidate) => candidate.legalName === issuer.legalName);
+      let renamedFrom = "";
+      if (existing) {
+        issuer.id = existing.id;
+        if (existing.legalName && normalizeSourceComparable(existing.legalName) !== normalizeSourceComparable(issuer.legalName)) {
+          renamedFrom = existing.legalName;
+          issuer = renameIssuerPreservingAliases(
+            { ...issuer, legalName: existing.legalName, aliases: [...(issuer.aliases || []), ...(existing.aliases || [])] },
+            issuer.legalName,
+            { societyCode: issuer.societyCode || existing.societyCode },
+          );
+        }
+      }
       state = upsertIssuer(state, issuer);
+      if (renamedFrom) syncAbsEnhancerNameForIssuer(issuer.id, issuer.legalName);
       selectedIssuerId = issuer.id;
       const saved = state.issuers.find((item) => item.id === issuer.id) || issuer;
       project = applyIssuerCommonFields(project, saved);
@@ -13806,11 +13925,19 @@ function bindQuickIssuer() {
       persistState();
       renderIssuerOptions();
       renderIssuerList();
+      if (renamedFrom) {
+        renderAbsCreditEnhancerOptions();
+        renderAbsCreditApprovalList();
+        renderProjectList();
+      }
       fillProjectFields();
+      syncProjectIssuerRenameBanner({ allowWithoutMatchingCode: false });
       regenerate();
       if (batchItems.length) renderBatchResults();
       $("#quickIssuerPanel").hidden = true;
-      showToast(`已录入“${issuer.legalName}”并用于当前项目。`);
+      showToast(renamedFrom
+        ? `已更新主体名称为“${issuer.legalName}”并保留曾用名“${renamedFrom}”。`
+        : `已录入“${issuer.legalName}”并用于当前项目。`);
     } catch (error) {
       showToast(error.message);
     }
@@ -14156,17 +14283,34 @@ function bindDatabase() {
   $("#issuerForm").addEventListener("submit", (event) => {
     event.preventDefault();
     try {
-      const issuer = readIssuerForm();
+      let issuer = readIssuerForm();
+      const previous = state.issuers.find((item) => item.id === issuer.id);
+      let renamedFrom = "";
+      if (previous?.legalName && normalizeSourceComparable(previous.legalName) !== normalizeSourceComparable(issuer.legalName)) {
+        renamedFrom = previous.legalName;
+        issuer = renameIssuerPreservingAliases(
+          { ...issuer, legalName: previous.legalName, aliases: [...(issuer.aliases || []), ...(previous.aliases || [])] },
+          issuer.legalName,
+          { societyCode: issuer.societyCode || previous.societyCode },
+        );
+      }
       state = upsertIssuer(state, issuer);
+      if (renamedFrom) syncAbsEnhancerNameForIssuer(issuer.id, issuer.legalName);
       selectedIssuerId = issuer.id;
       persistState();
       renderIssuerOptions();
       renderIssuerList();
       renderAbsCreditEnhancerOptions();
+      if (renamedFrom) {
+        renderAbsCreditApprovalList();
+        renderProjectList();
+      }
       fillIssuerForm(state.issuers.find((item) => item.id === issuer.id), { module: "50206" });
       regenerate();
       if (batchItems.length) renderBatchResults();
-      showToast("主体与普通信用债 50206 授信已保存。");
+      showToast(renamedFrom
+        ? `主体已更名并保留曾用名“${renamedFrom}”，授信已保存。`
+        : "主体与普通信用债 50206 授信已保存。");
     } catch (error) {
       showToast(error.message);
     }
@@ -15045,6 +15189,7 @@ function createIssuerDraft(projectValue, issuer = null) {
     include: !issuer,
     legalName: issuer?.legalName || projectValue?.issuerName || extractIssuerLegalName(projectValue?.fullName || ""),
     aliases: (issuer?.aliases?.length ? issuer.aliases : derivedAliases).join("，"),
+    societyCode: issuer?.societyCode || projectValue?.societyCode || "",
     defaultBranch: issuer?.linkedBranch || issuer?.defaultBranch || projectValue?.branch || "",
     enterpriseType: issuer?.enterpriseType || "",
     subjectRating: issuer?.subjectRating || projectValue?.subjectRating || "",
@@ -15106,6 +15251,7 @@ function issuerFromDraft(draft) {
     id: draft.id || crypto.randomUUID(),
     legalName: String(draft.legalName || "").trim(),
     aliases: String(draft.aliases || "").split(/[,，\n]/).map((value) => value.trim()).filter(Boolean),
+    societyCode: normalizeSocietyCode(draft.societyCode),
     defaultBranch: String(draft.defaultBranch || "").trim(),
     enterpriseType: String(draft.enterpriseType || "").trim(),
     subjectRating: String(draft.subjectRating || "").trim().toUpperCase(),
@@ -15405,6 +15551,7 @@ function fillIssuerInput(prefix, draft) {
     IssuerId: draft.id,
     LegalName: draft.legalName,
     Aliases: draft.aliases,
+    SocietyCode: draft.societyCode || "",
     DefaultBranch: draft.defaultBranch,
     EnterpriseType: draft.enterpriseType,
     SubjectRating: draft.subjectRating,
@@ -15451,6 +15598,7 @@ function readIssuerDraftInput(prefix) {
     id: $(`#${prefix}IssuerId`).value,
     legalName: $(`#${prefix}LegalName`).value,
     aliases: $(`#${prefix}Aliases`).value,
+    societyCode: $(`#${prefix}SocietyCode`)?.value || "",
     defaultBranch: $(`#${prefix}DefaultBranch`).value,
     enterpriseType: $(`#${prefix}EnterpriseType`).value,
     subjectRating: $(`#${prefix}SubjectRating`).value,
@@ -15474,6 +15622,7 @@ function readIssuerForm() {
     id: $("#issuerId").value,
     legalName: $("#legalName").value,
     aliases: $("#aliases").value,
+    societyCode: $("#issuerSocietyCode")?.value || "",
     defaultBranch: $("#defaultBranch").value,
     enterpriseType: $("#enterpriseType").value,
     subjectRating: $("#subjectRating").value,
@@ -15495,7 +15644,7 @@ function readIssuerForm() {
 function renderIssuerList() {
   const query = $("#issuerSearch").value.trim().toLowerCase();
   const issuers = state.issuers
-    .filter((issuer) => `${issuer.legalName} ${(issuer.aliases || []).join(" ")} ${issuer.linkedBranch || issuer.defaultBranch || ""}`.toLowerCase().includes(query))
+    .filter((issuer) => `${issuer.legalName} ${(issuer.aliases || []).join(" ")} ${issuer.societyCode || ""} ${issuer.linkedBranch || issuer.defaultBranch || ""}`.toLowerCase().includes(query))
     .sort((left, right) => left.legalName.localeCompare(right.legalName, "zh-CN"));
 
   $("#issuerList").innerHTML = issuers.length
@@ -15748,6 +15897,7 @@ function fillIssuerForm(issuer, { module = "" } = {}) {
   $("#issuerId").value = issuer.id;
   $("#legalName").value = issuer.legalName || "";
   $("#aliases").value = (issuer.aliases || []).join("，");
+  if ($("#issuerSocietyCode")) $("#issuerSocietyCode").value = issuer.societyCode || "";
   $("#defaultBranch").value = issuer.linkedBranch || issuer.defaultBranch || "";
   $("#enterpriseType").value = issuer.enterpriseType || "";
   $("#subjectRating").value = issuer.subjectRating || "";

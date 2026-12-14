@@ -3810,3 +3810,79 @@ test("DM ABS sibling discovery strictly isolates same plan when originator has 1
     globalThis.fetch = originalFetch;
   }
 });
+
+test("DM lookup cloud rating fallback matches a renamed issuer via societyCode", async () => {
+  const secret = "test-sm4-secret-key-for-uscc";
+  const uscc = "914200007068068827";
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const requestUrl = String(url);
+    let data = [];
+    if (requestUrl.includes("/bond/basic-info/info")) {
+      data = [{
+        security_id: "249999.SH",
+        sec_short_name: "26华新K1",
+        sec_full_name: "华新建材集团股份有限公司2026年面向专业投资者公开发行科技创新公司债券(第一期)",
+        issuer_name: "华新建材集团股份有限公司",
+        society_code: uscc,
+        bond_matu: "2Y",
+        new_size: 100000,
+      }];
+    } else if (requestUrl.includes("/bond/primary/data")) {
+      data = { list: [] };
+    } else if (requestUrl.includes("/company/basic-info/info")) {
+      data = [{ com_full_name: "华新建材集团股份有限公司", society_code: uscc }];
+    } else if (requestUrl.includes("/company/rating/data")) {
+      data = [];
+    } else if (requestUrl.includes("/bond/basic-info/outstanding-bonds")) {
+      data = { list: [] };
+    }
+    const encrypted = __test__.sm4EncryptToBase64Url(JSON.stringify({ code: 0, data }), secret);
+    return new Response(JSON.stringify({ data: encrypted }), { status: 200 });
+  };
+  const fakeDb = {
+    prepare() {
+      const stmt = {
+        bind() { return stmt; },
+        async first() {
+          return {
+            data: JSON.stringify({
+              issuers: [{
+                id: "huaxin-old",
+                legalName: "华新水泥股份有限公司",
+                aliases: ["华新"],
+                societyCode: uscc,
+                subjectRating: "AAA",
+                ratingAgency: "中诚信国际",
+                hiddenRating: "AA+",
+              }],
+              projects: [],
+            }),
+            revision: 1,
+            updated_at: "2026-12-14T00:00:00Z",
+          };
+        },
+        async all() { return { results: [] }; },
+      };
+      return stmt;
+    },
+  };
+  try {
+    const res = await onRequestGet({
+      env: { APP_PASSWORD: "pw", INNO_APP_KEY: "app", INNO_APP_SECRET: secret, DB: fakeDb },
+      request: new Request("http://127.0.0.1:8788/api/dm/lookup?shortName=26%E5%8D%8E%E6%96%B0K1&scope=intake&stage=core&endDate=2026-12-14", {
+        headers: { Authorization: "Bearer pw" },
+      }),
+    });
+    assert.equal(res.status, 200);
+    const payload = await res.json();
+    assert.equal(payload.ok, true);
+    assert.equal(payload.normalized.issuerName, "华新建材集团股份有限公司");
+    assert.equal(payload.normalized.societyCode, uscc);
+    assert.equal(payload.normalized.subjectRating, "AAA");
+    assert.equal(payload.normalized.ratingAgency, "中诚信国际");
+    assert.equal(payload.normalized.impliedRating, "AA+");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

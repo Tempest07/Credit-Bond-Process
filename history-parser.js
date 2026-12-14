@@ -1,4 +1,4 @@
-import { durationToDays, parseProjectBrief } from "./core.js?v=20261214v555312142236";
+import { durationToDays, parseProjectBrief } from "./core.js?v=20261214v5554";
 
 const HEADER_STATUS_PATTERNS = [
   ["我行牵头、独立主承", "牵头"],
