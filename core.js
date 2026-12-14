@@ -1,4 +1,4 @@
-import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261213v5553";
+import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261214v555312142137";
 
 export const DEFAULT_STATE = {
   version: 5,

@@ -1,4 +1,4 @@
-import { dataProviderLabel } from './market-data-source.js?v=20261213v5553';
+import { dataProviderLabel } from './market-data-source.js?v=20261214v555312142137';
 
 const DEFAULT_API = './api/valuation/';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

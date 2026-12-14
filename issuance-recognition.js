@@ -1,6 +1,6 @@
 // Shared by the API and browser: model output is untrusted until validated.
 import { paymentReceiptCodeIdentity as codeIdentity, samePaymentReceiptCode as sameCode,
-  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261213v5553';
+  paymentReceiptSourceCodes as sourceCodes } from './payment-receipt-security.js?v=20261214v555312142137';
 
 export const ISSUANCE_FIELDS = {
   securityCode: "债券代码", durationText: "期限", issueScale: "发行规模（亿元）",
@@ -13,7 +13,9 @@ const compact = (value) => String(value ?? "").normalize("NFKC").replace(/\s+/g,
 const compactWithNumberBreaks = (value) => compact(String(value ?? "").normalize("NFKC").replace(/(\d)\s+(?=\d)/g, "$1;"));
 const relativeDatePattern = "(?:今天|今日|明天|明日|次日|后天|后日|(?:(?:本|这|下)?周|星期)[一二三四五六日天])";
 const explicitDatePattern = "(?:(?:\\d{4})[年/.-])?\\d{1,2}[月/.-]\\d{1,2}日?";
-const combinedDatePattern = `${relativeDatePattern}(?:${explicitDatePattern}|\\(${explicitDatePattern}\\))`;
+const relativeFirstDatePattern = `${relativeDatePattern}(?:${explicitDatePattern}|\\(${explicitDatePattern}\\))`;
+const explicitFirstDatePattern = `${explicitDatePattern}(?:${relativeDatePattern}|\\(${relativeDatePattern}\\))`;
+const combinedDatePattern = `(?:${relativeFirstDatePattern}|${explicitFirstDatePattern})`;
 const paymentVerbPattern = "(?:配售)?(?:缴款|缴付|付款|到账)";
 const dateVerbConnector = "(?:并|及|与|和|[、/／,，])?";
 const dateActionSuffix = `(?:(?:${paymentVerbPattern}|起息)(?:${dateVerbConnector}(?:${paymentVerbPattern}|起息))*)?(?:日期?|时间)?`;
@@ -313,11 +315,12 @@ export function validateSemanticResult(request, result) {
         [source, ...sharedForTarget, ...scopedNoticeEvidence],
         request.noticeDate,
       ) || paymentFooter;
+      const relativeOnlyRaw = (raw) => Boolean(raw) && new RegExp(`^(?:于)?${relativeDatePattern}${dateActionSuffix}$`).test(compact(raw));
       if (inferredPayment?.error) {
         errors.push(`${prefix}缴款日期：${inferredPayment.error}`);
         item.paymentDate = "";
         delete item.evidence.paymentDate;
-      } else if (inferredPayment && !item.paymentDate) {
+      } else if (inferredPayment?.date && (!item.paymentDate || (item.paymentDate !== inferredPayment.date && relativeOnlyRaw(extracted.fields?.paymentDate?.raw)))) {
         item.paymentDate = inferredPayment.date;
         item.evidence.paymentDate = inferredPayment.evidence;
       }
@@ -330,7 +333,7 @@ export function validateSemanticResult(request, result) {
         errors.push(`${prefix}起息日期：${inferredStart.error}`);
         item.startDate = "";
         delete item.evidence.startDate;
-      } else if (!item.startDate && inferredStart?.date) {
+      } else if (inferredStart?.date && (!item.startDate || (item.startDate !== inferredStart.date && relativeOnlyRaw(extracted.fields?.startDate?.raw)))) {
         item.startDate = inferredStart.date;
         item.evidence.startDate = inferredStart.evidence;
       }
@@ -569,7 +572,7 @@ function explicitPaymentDateFromEvidence(sources, noticeDate, { includeAbsolute 
     : `(?:起息${dateVerbConnector})?${paymentVerbPattern}(?:${dateVerbConnector}起息)?`;
   const combinedPatterns = [
     new RegExp(`(${combinedDatePattern})(?:为|是|进行|安排)?${payment}`, "g"),
-    new RegExp(`${payment}(?:日期|时间|日)?(?:为|是|安排在|定于)?(${combinedDatePattern})`, "g"),
+    new RegExp(`${payment}(?:日期|时间|日)?(?:为|是|安排在|定于|于)?[：:]?(${combinedDatePattern})`, "g"),
   ];
   const patterns = [
     new RegExp(`(${relative})(?:为|是|进行|安排)?${payment}`, "g"),
@@ -663,6 +666,26 @@ export function resolveNoticeDate(raw, reference) {
     // The relative date also determines the year for a paired yearless date at New Year.
     const explicitDate = resolveNoticeDate(explicit, relativeDate);
     if (relativeDate !== explicitDate) throw new Error(`“${combined[1]}”按原通知日期应为${relativeDate}，与原文“${explicit}”不一致，请核对原通知日期或缴款安排。`);
+    return relativeDate;
+  }
+  const explicitFirst = value.match(new RegExp(`^(?:于)?(${explicitDatePattern})(?:(${relativeDatePattern})|\\((${relativeDatePattern})\\))${dateActionSuffix}$`));
+  if (explicitFirst) {
+    const explicit = explicitFirst[1];
+    const relative = explicitFirst[2] || explicitFirst[3];
+    const pureWeekday = relative.match(/^(?:周|星期)([一二三四五六日天])$/);
+    if (pureWeekday) {
+      const explicitDate = resolveNoticeDate(explicit, reference);
+      const targetIsoDay = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 }[pureWeekday[1]];
+      const actualIsoDay = new Date(`${explicitDate}T00:00:00Z`).getUTCDay() || 7;
+      if (actualIsoDay !== targetIsoDay) {
+        const labels = ["", "一", "二", "三", "四", "五", "六", "日"];
+        throw new Error(`“${explicit}”（${explicitDate}）实际为周${labels[actualIsoDay]}，与原文“${relative}”不一致，请核对原通知日期或缴款安排。`);
+      }
+      return explicitDate;
+    }
+    const relativeDate = resolveNoticeDate(relative, reference);
+    const explicitDate = resolveNoticeDate(explicit, relativeDate);
+    if (relativeDate !== explicitDate) throw new Error(`“${relative}”按原通知日期应为${relativeDate}，与原文“${explicit}”不一致，请核对原通知日期或缴款安排。`);
     return relativeDate;
   }
   const relativeValue = value.match(new RegExp(`^(?:于)?(今天|今日|明天|明日|次日|后天|后日)${dateActionSuffix}$`))?.[1] || value;

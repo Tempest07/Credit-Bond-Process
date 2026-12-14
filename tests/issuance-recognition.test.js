@@ -545,3 +545,92 @@ test("recognizes tagged bonds like (并购) and compound payment/value date phra
   assert.equal(startOnly.items[0].startDate, "2026-12-05");
   assert.equal(startOnly.items[0].paymentDate, "");
 });
+
+test("supports explicit-date-first weekday and relative annotations like 12月15日（周二）", () => {
+  for (const phrase of ["12月15日（周二）", "12月15日(星期二)", "12月15日周二", "12.15（周二）", "12月15日（周二）缴款", "12月15日（周二）起息缴款", "12月15日（明日）"]) {
+    assert.equal(resolveNoticeDate(phrase, "2026-12-14"), "2026-12-15", phrase);
+  }
+  assert.equal(resolveNoticeDate("12月22日（周二）", "2026-12-14"), "2026-12-22");
+  assert.equal(resolveNoticeDate("12月22日（下周二）", "2026-12-14"), "2026-12-22");
+  assert.equal(resolveNoticeDate("2026年12月15日（周二）", ""), "2026-12-15");
+  assert.equal(resolveNoticeDate("1月1日（明日）", "2026-12-31"), "2027-01-01");
+  assert.throws(() => resolveNoticeDate("12月15日（周三）", "2026-12-14"), /不一致/);
+  assert.throws(() => resolveNoticeDate("12月16日（明日）", "2026-12-14"), /不一致/);
+  assert.throws(() => resolveNoticeDate("12月15日（下周二）", "2026-12-14"), /不一致/);
+  assert.throws(() => resolveNoticeDate("12月15日（周二）", ""), /完整日期或通知日期/);
+
+  const notice = "【26榆林能源SCP003，012682874】\n发行规模：5亿\n债券期限：270天\n票面利率：1.37%\n全场倍数：4.7倍\n缴款日期：12月15日（周二）";
+  const input = {
+    text: notice,
+    noticeDate: "2026-12-14",
+    tranches: [{ id: "yulin", shortName: "26榆林能源SCP003", securityCode: "", durationText: "270D" }],
+  };
+  for (const raw of ["12月15日（周二）", "12月15日", "周二", null]) {
+    const model = {
+      sharedEvidence: [],
+      items: [{
+        shortName: "26榆林能源SCP003",
+        sourceText: notice,
+        outcome: "issued",
+        outcomeEvidence: "",
+        fields: {
+          securityCode: { raw: "012682874", evidence: "【26榆林能源SCP003，012682874】" },
+          durationText: { raw: "270天", evidence: "债券期限：270天" },
+          issueScale: { raw: "5亿", evidence: "发行规模：5亿" },
+          couponRate: { raw: "1.37%", evidence: "票面利率：1.37%" },
+          fullMarketMultiple: { raw: "4.7倍", evidence: "全场倍数：4.7倍" },
+          marginalMultiple: { raw: null, evidence: "" },
+          paymentDate: { raw, evidence: raw ? "缴款日期：12月15日（周二）" : "" },
+          startDate: { raw: null, evidence: "" },
+        },
+      }],
+    };
+    const parsed = validateSemanticResult(input, model);
+    assert.equal(parsed.canApply, true, `${raw}: ${parsed.errors.join("；")}`);
+    assert.equal(parsed.items[0].securityCode, "012682874");
+    assert.equal(parsed.items[0].issueScale, 5);
+    assert.equal(parsed.items[0].durationText, "270天");
+    assert.equal(parsed.items[0].couponRate, 1.37);
+    assert.equal(parsed.items[0].fullMarketMultiple, 4.7);
+    assert.equal(parsed.items[0].paymentDate, "2026-12-15");
+
+    // Contradictory weekday in the notice must still fail closed even on partial/omitted extraction.
+    const conflictingNotice = notice.replace("12月15日（周二）", "12月15日（周三）");
+    const conflictingModel = structuredClone(model);
+    conflictingModel.items[0].sourceText = conflictingNotice;
+    if (conflictingModel.items[0].fields.paymentDate.raw) {
+      conflictingModel.items[0].fields.paymentDate.raw = conflictingModel.items[0].fields.paymentDate.raw.replace("周二", "周三");
+      conflictingModel.items[0].fields.paymentDate.evidence = "缴款日期：12月15日（周三）";
+    }
+    const conflicting = validateSemanticResult({ ...input, text: conflictingNotice }, conflictingModel);
+    assert.equal(conflicting.canApply, false, `conflicting ${raw}`);
+    assert.match(conflicting.errors.join("；"), /不一致/);
+  }
+
+  // Future-week explicit date + weekday must not collapse to the nearest weekday when model extracts only "周二".
+  const nextWeekNotice = notice.replace("12月15日（周二）", "12月22日（周二）");
+  const nextWeekResult = validateSemanticResult(
+    { ...input, text: nextWeekNotice },
+    {
+      sharedEvidence: [],
+      items: [{
+        shortName: "26榆林能源SCP003",
+        sourceText: nextWeekNotice,
+        outcome: "issued",
+        outcomeEvidence: "",
+        fields: {
+          securityCode: { raw: "012682874", evidence: "【26榆林能源SCP003，012682874】" },
+          durationText: { raw: "270天", evidence: "债券期限：270天" },
+          issueScale: { raw: "5亿", evidence: "发行规模：5亿" },
+          couponRate: { raw: "1.37%", evidence: "票面利率：1.37%" },
+          fullMarketMultiple: { raw: "4.7倍", evidence: "全场倍数：4.7倍" },
+          marginalMultiple: { raw: null, evidence: "" },
+          paymentDate: { raw: "周二", evidence: "缴款日期：12月22日（周二）" },
+          startDate: { raw: null, evidence: "" },
+        },
+      }],
+    },
+  );
+  assert.equal(nextWeekResult.canApply, true, nextWeekResult.errors.join("；"));
+  assert.equal(nextWeekResult.items[0].paymentDate, "2026-12-22");
+});

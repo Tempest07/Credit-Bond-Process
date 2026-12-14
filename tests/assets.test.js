@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const VERSION = "20261213v5553";
+const VERSION = "20261214v555312142137";
 
 test("exposes a readable product version consistent with package metadata", async () => {
   const [html, packageText, lockText] = await Promise.all([
@@ -12,16 +12,17 @@ test("exposes a readable product version consistent with package metadata", asyn
   ]);
   const { version: packageVersion, buildVersion } = JSON.parse(packageText);
   const lock = JSON.parse(lockText);
-  const visibleVersion = buildVersion;
+  const visibleVersion = buildVersion.split(".").slice(0, 4).join(".");
 
   assert.equal(lock.version, packageVersion);
   assert.equal(lock.packages[""].version, packageVersion);
-  assert.match(html, new RegExp(`<meta name="application-version" content="${buildVersion.replaceAll(".", "\\.")}">`));
+  assert.match(html, new RegExp(`<meta name="application-version" content="${visibleVersion.replaceAll(".", "\\.")}">`));
   assert.match(html, new RegExp(`<meta name="application-build-version" content="${buildVersion.replaceAll(".", "\\.")}">`));
   assert.match(html, /beta/i.test(buildVersion)
     ? /class="brand-version" title="本地 Beta · [^"]+"/
     : new RegExp(`class="brand-version" title="内部构建 ${buildVersion.replaceAll(".", "\\.")} · [^"]+"`));
   assert.match(html, new RegExp(`styles\\.css\\?v=${VERSION}`));
+  assert.match(html, new RegExp(`class="header-version"[^>]*>v${visibleVersion.replaceAll(".", "\\.")}<`));
   assert.match(html, new RegExp(`class="brand-version"[^>]*>v${visibleVersion.replaceAll(".", "\\.")}<`));
 });
 
