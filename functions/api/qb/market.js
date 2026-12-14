@@ -320,14 +320,69 @@ async function fillOptionClassification(codes,client){
   }
 }
 
+function hasExplicitTrancheMarker(value=''){
+  return /(?:[(（]\s*品种\s*(?:[一二三四五六七八九十\d]+|[A-Z])\s*[)）]|\bTRANCHE\s+[A-Z0-9]+\b)/i.test(String(value||''));
+}
+
 function siblingTrancheNames(value){
   const text=String(value||'').trim();
   const label=text.match(/(\([^()]*\)|（[^（）]*）)$/)?.[1]||'';
   const core=label?text.slice(0,-label.length):text;
-  const match=core.match(/^(.+(?:MTN|PPN|PRN)\d{3})([AB])$/i);
-  if(!match)return [text];
-  const sibling=match[2].toUpperCase()==='A'?'B':'A';
-  return [text,`${match[1]}${sibling}${label}`];
+  const letterMatch=core.match(/^(\d{2}.+\d)([AB])$/i);
+  if(letterMatch&&!/^\d{2}[A-Z]{2,6}\d{1,3}[AB]$/i.test(core)){
+    const sibling=letterMatch[2].toUpperCase()==='A'?'B':'A';
+    return [text,`${letterMatch[1]}${sibling}${label}`];
+  }
+  if(/(?:MTN|SCP|CP|PPN|PRN|ABN|ABS|GN|NCD|DRN|CB|EB)\d/i.test(core))return [text];
+  const tagMatch=core.match(/^(\d{2}[^\dA-Z\s]{1,12}[A-Z]{1,2})(\d{1,2})$/i);
+  if(tagMatch){
+    const num=Number(tagMatch[2]);
+    const width=tagMatch[2].length;
+    if(Number.isInteger(num)&&num>=1){
+      const candidates=[text];
+      if(num>1)candidates.push(`${tagMatch[1]}${String(num-1).padStart(width,'0')}${label}`);
+      if(num<99)candidates.push(`${tagMatch[1]}${String(num+1).padStart(width,'0')}${label}`);
+      return [...new Set(candidates)];
+    }
+  }
+  const serialMatch=core.match(/^(\d{2}[^\dA-Z\s]{1,12})(\d{2})$/);
+  if(serialMatch){
+    const num=Number(serialMatch[2]);
+    if(Number.isInteger(num)&&num>=1){
+      const candidates=[text];
+      if(num>1)candidates.push(`${serialMatch[1]}${String(num-1).padStart(2,'0')}${label}`);
+      if(num<99)candidates.push(`${serialMatch[1]}${String(num+1).padStart(2,'0')}${label}`);
+      return [...new Set(candidates)];
+    }
+  }
+  return [text];
+}
+
+function mapCreditBondIssueRow(item,input,client,start,end,expectedName=''){
+  if(expectedName&&compact(item.sec_shrt_nm)!==compact(expectedName))return null;
+  if(input.issuerFullName&&compact(item.inst_nm)!==compact(input.issuerFullName))return null;
+  // Issuance plans may legitimately be in the caller's future query window;
+  // this is not a valuation snapshot and must retain tomorrow's new issues.
+  const issued=date(item.iss_strt_dt);if(!issued||(start&&issued<start)||issued>end)return null;
+  const code=fullCode(item.ss_sec_code),preIssueCode=/^S\d{5,12}\.IB$/.test(compact(item.ss_sec_code))?compact(item.ss_sec_code):'';
+  if(!code&&!preIssueCode)return null;
+  const row={...(code?{securityId:code}:{qbPreIssueCode:preIssueCode}),secShortName:item.sec_shrt_nm,secFullName:item.sec_full_nm,issuerFullName:item.inst_nm,
+    issueDate:issued,issueStartDate:issued,issueEndDate:date(item.iss_end_dt),payDate:date(item.pay_dt),
+    listDate:date(item.listing_dt),matuPayDate:date(item.maturity_dt),bondIssueTenor:item.sec_trm,
+    issueStatusDesc:item.sts,publicOfferingStatus:item.ofr_type,undeName:item.bookrunner,
+    couponRate:number(item.coupon_rt),bondTypeDesc:item.bond_subtyp||item.bond_typ,
+    issuerRating:item.issuer_rating,bondRating:item.bond_rating,
+    _qb:meta(client,['creditBondIssueInfo'],issued,{[code?'securityId':'qbPreIssueCode']:'ss_sec_code',secShortName:'sec_shrt_nm',
+      secFullName:'sec_full_nm',issuerFullName:'inst_nm',issueStartDate:'iss_strt_dt',issueEndDate:'iss_end_dt',
+      payDate:'pay_dt',listDate:'listing_dt',matuPayDate:'maturity_dt',bondIssueTenor:'sec_trm',
+      issueStatusDesc:'sts',publicOfferingStatus:'ofr_type',undeName:'bookrunner',couponRate:'coupon_rt',
+      bondTypeDesc:item.bond_subtyp?'bond_subtyp':'bond_typ',issuerRating:'issuer_rating',bondRating:'bond_rating'})};
+  const lower=number(item.bid_low_lim),upper=number(item.bid_upr_lim);
+  if(lower!==null&&upper!==null&&lower<=upper){row.subscribeRate=`${lower}-${upper}`;row._qb.fieldMap.subscribeRate='bid_low_lim,bid_upr_lim';row._qb.units.subscribeRate='%';}
+  const amount=number(item.tot_actl_iss_amt);if(amount!==null&&amount>=0){row.actuIssueAmount=amount*10000;row._qb.fieldMap.actuIssueAmount='tot_actl_iss_amt(亿元×10000→万元)';row._qb.units.actuIssueAmount='万元';}
+  const planned=typeof item.pln_iss_sz==='string'?item.pln_iss_sz.match(/^\s*(\d+(?:\.\d+)?)\s*亿\s*$/):null;
+  if(planned){row.planIssueAmount=Number(planned[1])*10000;row._qb.fieldMap.planIssueAmount='pln_iss_sz(明确亿单位×10000→万元)';row._qb.units.planIssueAmount='万元';}
+  return row;
 }
 
 async function primary(input,client){
@@ -346,38 +401,51 @@ async function primary(input,client){
     .slice(0,20);
   if(!names.length)return [];
   const start=date(input.startDate),end=date(input.endDate)||client.today;
-  const perName=await Promise.all(names.map(async name=>{
-    const found=await client.query('creditBondIssueInfo',{sec_shrt_nm:name});
-    const matched=[];
-    for(const item of found){
-      if(compact(item.sec_shrt_nm)!==compact(name))continue;
-      if(input.issuerFullName&&compact(item.inst_nm)!==compact(input.issuerFullName))continue;
-      // Issuance plans may legitimately be in the caller's future query window;
-      // this is not a valuation snapshot and must retain tomorrow's new issues.
-      const issued=date(item.iss_strt_dt);if(!issued||(start&&issued<start)||issued>end)continue;
-      const code=fullCode(item.ss_sec_code),preIssueCode=/^S\d{5,12}\.IB$/.test(compact(item.ss_sec_code))?compact(item.ss_sec_code):'';
-      if(!code&&!preIssueCode)continue;
-      const row={...(code?{securityId:code}:{qbPreIssueCode:preIssueCode}),secShortName:item.sec_shrt_nm,secFullName:item.sec_full_nm,issuerFullName:item.inst_nm,
-        issueDate:issued,issueStartDate:issued,issueEndDate:date(item.iss_end_dt),payDate:date(item.pay_dt),
-        listDate:date(item.listing_dt),matuPayDate:date(item.maturity_dt),bondIssueTenor:item.sec_trm,
-        issueStatusDesc:item.sts,publicOfferingStatus:item.ofr_type,undeName:item.bookrunner,
-        couponRate:number(item.coupon_rt),bondTypeDesc:item.bond_subtyp||item.bond_typ,
-        issuerRating:item.issuer_rating,bondRating:item.bond_rating,
-        _qb:meta(client,['creditBondIssueInfo'],issued,{[code?'securityId':'qbPreIssueCode']:'ss_sec_code',secShortName:'sec_shrt_nm',
-          secFullName:'sec_full_nm',issuerFullName:'inst_nm',issueStartDate:'iss_strt_dt',issueEndDate:'iss_end_dt',
-          payDate:'pay_dt',listDate:'listing_dt',matuPayDate:'maturity_dt',bondIssueTenor:'sec_trm',
-          issueStatusDesc:'sts',publicOfferingStatus:'ofr_type',undeName:'bookrunner',couponRate:'coupon_rt',
-          bondTypeDesc:item.bond_subtyp?'bond_subtyp':'bond_typ',issuerRating:'issuer_rating',bondRating:'bond_rating'})};
-      const lower=number(item.bid_low_lim),upper=number(item.bid_upr_lim);
-      if(lower!==null&&upper!==null&&lower<=upper){row.subscribeRate=`${lower}-${upper}`;row._qb.fieldMap.subscribeRate='bid_low_lim,bid_upr_lim';row._qb.units.subscribeRate='%';}
-      const amount=number(item.tot_actl_iss_amt);if(amount!==null&&amount>=0){row.actuIssueAmount=amount*10000;row._qb.fieldMap.actuIssueAmount='tot_actl_iss_amt(亿元×10000→万元)';row._qb.units.actuIssueAmount='万元';}
-      const planned=typeof item.pln_iss_sz==='string'?item.pln_iss_sz.match(/^\s*(\d+(?:\.\d+)?)\s*亿\s*$/):null;
-      if(planned){row.planIssueAmount=Number(planned[1])*10000;row._qb.fieldMap.planIssueAmount='pln_iss_sz(明确亿单位×10000→万元)';row._qb.units.planIssueAmount='万元';}
-      matched.push(row);
+  const allowDateDiscovery=!explicitNames.length&&Boolean(input.issuerFullName);
+  const queryIssueDateSiblings=async isoDate=>{
+    const yyyymmdd=String(isoDate||'').replaceAll('-','');
+    if(!/^\d{8}$/.test(yyyymmdd))return [];
+    try{
+      const found=await queryPaged(client,'creditBondIssueInfo',{iss_strt_dt:yyyymmdd},200,3);
+      return found.map(item=>mapCreditBondIssueRow(item,input,client,start,end)).filter(Boolean);
+    }catch(error){
+      if(error?.status===429||isQbStopError(error))throw error;
+      return [];
     }
-    return matched;
-  }));
-  return perName.flat();
+  };
+  const seedDates=allowDateDiscovery
+    ?[...new Set([...(client.scope?.basicByCode?.values()||[])]
+      .filter(row=>compact(row?.issuerName||row?.issuerFullName)===compact(input.issuerFullName)
+        &&hasExplicitTrancheMarker(row?.secFullName))
+      .map(row=>date(row?.issStartDate||row?.issueStartDate||row?.subscribeDate))
+      .filter(issued=>issued&&(!start||issued>=start)&&issued<=end))].slice(0,2)
+    :[];
+  const [perName,bySeedDate]=await Promise.all([
+    Promise.all(names.map(async name=>{
+      const found=await client.query('creditBondIssueInfo',{sec_shrt_nm:name});
+      return found.map(item=>mapCreditBondIssueRow(item,input,client,start,end,name)).filter(Boolean);
+    })),
+    Promise.all(seedDates.map(queryIssueDateSiblings)),
+  ]);
+  const matchedByName=perName.flat();
+  const queriedDates=new Set(seedDates);
+  const extraDates=allowDateDiscovery
+    ?[...new Set(matchedByName
+      .filter(row=>hasExplicitTrancheMarker(row?.secFullName))
+      .map(row=>row.issueStartDate)
+      .filter(issued=>issued&&!queriedDates.has(issued)))].slice(0,2)
+    :[];
+  const byExtraDate=extraDates.length?await Promise.all(extraDates.map(queryIssueDateSiblings)):[];
+  const combined=[...matchedByName,...bySeedDate.flat(),...byExtraDate.flat()];
+  const deduped=[];
+  const seen=new Set();
+  for(const row of combined){
+    const key=[row.securityId||row.qbPreIssueCode||'',compact(row.secShortName),row.issueStartDate||'',row.issueStatusDesc||''].join('|');
+    if(seen.has(key))continue;
+    seen.add(key);
+    deduped.push(row);
+  }
+  return deduped;
 }
 
 async function cfetsTrades(input, client) {
@@ -424,4 +492,4 @@ async function queryPaged(client,api,params,pageSize,maxPages=5){
   return collected;
 }
 
-export const __test__={date,pickCdc};
+export const __test__={date,pickCdc,siblingTrancheNames};

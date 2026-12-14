@@ -3060,20 +3060,29 @@ function buildIssueGroupFromDmRows(normalized, query, primary, basic, extraRows 
   }
   const targets = issueGroupTargets(normalized, query);
   const issuerTarget = normalizeIssuerMatchText(normalized?.issuerName || "");
-  const subscribeDate = normalized?.subscribeDate || "";
+  const anchorDate = normalized?.subscribeDate || normalized?.issueStartDate || "";
+  const anchorRef = {
+    ...normalized,
+    subscribeDate: anchorDate,
+    issueStartDate: normalized?.issueStartDate || "",
+  };
   const targetNames = targets.names.flatMap(splitCombinedShortNames);
   const candidates = rows.filter((row) => {
     const rowNames = rowShortNames(row);
+    const entry = dmRowIssueEntry(row);
     const rowNameMatch = rowNames.map((name) => issueNameGroupMatchType(name, targets)).find(Boolean);
-    if (!rowNameMatch) return false;
+    const rowSameIssuance = sameIssuance(entry, anchorRef);
+    if (!rowNameMatch && !(rowSameIssuance && Boolean(entry.fullName && anchorRef.fullName))) return false;
     const rowIssuer = normalizeIssuerMatchText(pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]));
     const issuerMatched = Boolean(issuerTarget && rowIssuer && issuerMatchScore(rowIssuer, issuerTarget) >= 90);
     if (rowNameMatch === "series" && !issuerMatched) return false;
     if (issuerTarget && rowIssuer && issuerMatchScore(rowIssuer, issuerTarget) < 90) return false;
-    const rowDate = pickFirstDateString(row, ["subscribe_date", "subscribeDate", "issue_start_date", "issueStartDate"]);
+    const rowDate = entry.subscribeDate;
     const rowSameSeries = rowNames.some((name) => targetNames.some((target) =>
       sameTrancheSeries(name, target) || normalizeLookupName(name) === normalizeLookupName(target)));
-    if (!compatibleIssuanceDates(subscribeDate, rowDate, { sameSeries: rowSameSeries })) return false;
+    const datesCompatible = compatibleIssuanceDates(anchorDate, rowDate, { sameSeries: rowSameSeries })
+      || Boolean(anchorRef.issueStartDate && entry.issueStartDate && anchorRef.issueStartDate === entry.issueStartDate);
+    if (!datesCompatible) return false;
     const exactBond = rowSecurityIds(row).some((id) => targets.securityIds.some((target) => securityIdMatches(id, target)))
       || rowNames.some((name) => targetNames.some((target) => normalizeLookupName(name) === normalizeLookupName(target)));
     // Exchange serials such as 03/04/05 share a name family, not necessarily
@@ -3084,7 +3093,7 @@ function buildIssueGroupFromDmRows(normalized, query, primary, basic, extraRows 
       const base = normalizeLookupName(name).replace(/(\d)[A-Z]$/i, '$1');
       return targetNames.some((target) => base === normalizeLookupName(target).replace(/(\d)[A-Z]$/i, '$1'));
     });
-    if (!exactBond && !sameNumberedTranche && !sameIssuance(dmRowIssueEntry(row), normalized)) return false;
+    if (!exactBond && !sameNumberedTranche && !rowSameIssuance) return false;
     if (rowNames.some(name => normalizeLookupName(name) === normalizeLookupName(normalized.shortName))
       && normalized.securityId && rowSecurityIds(row).length
       && !rowSecurityIds(row).some(id => sameSecurityCode(id, normalized.securityId))) return false;
@@ -3113,6 +3122,7 @@ function buildIssueGroupFromDmRows(normalized, query, primary, basic, extraRows 
       fullName: entry.fullName,
       issuerName: entry.issuerName,
       subscribeDate: entry.subscribeDate,
+      issueStartDate: entry.issueStartDate,
       tenor: entry.durationText,
       planScale: entry.planScale,
       actualScale: entry.actualScale,
@@ -3140,6 +3150,9 @@ function dmRowIssueEntry(row) {
     issuerName: pickFirstString(row, ["issuer_full_name", "issuerFullName", "issuer_name", "issuerName"]),
     subscribeDate: pickFirstDateString(row, [
       "subscribe_date", "subscribeDate", "book_date", "bookDate",
+      "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate",
+    ]),
+    issueStartDate: pickFirstDateString(row, [
       "issue_start_date", "issueStartDate", "iss_start_date", "issStartDate",
     ]),
     durationText: normalizedTenor,
@@ -3533,6 +3546,7 @@ function uniqueIssueEntries(entries) {
       fullName: existing.fullName || entry.fullName,
       issuerName: existing.issuerName || entry.issuerName,
       subscribeDate: existing.subscribeDate || entry.subscribeDate,
+      issueStartDate: existing.issueStartDate || entry.issueStartDate,
       durationText: existing.durationText || entry.durationText,
       planScale: existing.planScale ?? entry.planScale,
       actualScale: existing.actualScale ?? entry.actualScale,
@@ -3712,6 +3726,7 @@ function cleanIssueTranche(tranche) {
     fullName: tranche.fullName || "",
     issuerName: tranche.issuerName || "",
     subscribeDate: tranche.subscribeDate || "",
+    ...(tranche.issueStartDate ? { issueStartDate: tranche.issueStartDate } : {}),
     planIdentity: tranche.planIdentity || "",
     tenor: tranche.tenor || "",
     planScale: numberOrNull(tranche.planScale),
@@ -3749,6 +3764,15 @@ function splitCombinedShortNames(value = "") {
       if (/^[A-Z]\d*$/i.test(part)) return `${absTrancheBase[1]}${part.toUpperCase()}`;
       return `${absTrancheBase[1]}${part}`;
     })].map((name) => name + label);
+  }
+  const letterNumberBase = first.match(/^(.*?)([A-Z]{1,2})(\d{1,2})$/i);
+  if (letterNumberBase && /[\p{Script=Han}]/u.test(letterNumberBase[1])
+    && !/(?:MTN|SCP|CP|PPN|PRN|ABN|ABS|GN|NCD|DRN|CB|EB)$/i.test(letterNumberBase[1] + letterNumberBase[2])
+    && parts.slice(1).every((part) => new RegExp(`^${letterNumberBase[2].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\d{1,2}$`, "i").test(part))) {
+    const tag = letterNumberBase[2].toUpperCase();
+    const width = letterNumberBase[3].length;
+    return [first, ...parts.slice(1).map((part) => `${letterNumberBase[1]}${tag}${part.slice(tag.length).padStart(width, "0")}`)]
+      .map((name) => name + label);
   }
   const numberBase = first.match(/^(.*?)(\d{1,3})$/);
   if (numberBase && parts.slice(1).every((part) => /^\d{1,3}$/.test(part))) {

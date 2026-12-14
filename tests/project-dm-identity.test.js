@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
-import { replaceProjectWithDmLookup, durationParts, durationToDays } from "../core.js";
+import { replaceProjectWithDmLookup, durationParts, durationToDays, normalizeBondFullNameForProject } from "../core.js";
 import { normalizeLookupPayload } from "../bond-identity.js";
 
 const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
 function harness() {
   const context = vm.createContext({
     normalizeLookupPayload,
-    durationParts, durationToDays,
+    durationParts, durationToDays, normalizeBondFullNameForProject,
     normalizeDmTenor: value => value || "",
     parseDmInquiryRange: () => ({ low: null, high: null }),
     sumFinite: () => null,
@@ -113,4 +113,35 @@ test('QB fills preserve per-field source when constructing a new project', () =>
   assert.equal(patch.sourceMap.issueScale, 'qb');
   assert.equal(patch.sourceMap.hiddenRating, 'qb');
   assert.equal(patch.hiddenRatingSource, 'qb-implied-rating');
+});
+
+test('projectPatchFromDmLookup compacts 26华新K1 + 26华新K2 into 26华新K1/K2 with stripped dual-tranche full name', () => {
+  const context = harness();
+  const issuer = '华新建材集团股份有限公司';
+  const full1 = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种一)`;
+  const full2 = `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种二)`;
+  const patch = context.projectPatchFromDmLookup({
+    ok: true,
+    query: { shortName: '26华新K1' },
+    normalized: {
+      shortName: '26华新K1',
+      securityId: '246497.SH',
+      issuerName: issuer,
+      fullName: full1,
+      subscribeDate: '2026-12-15',
+      durationText: '2Y',
+      issueScaleYi: 7.5,
+    },
+    issueGroup: {
+      source: 'QB',
+      tranches: [
+        { shortName: '26华新K1', securityId: '246497.SH', issuerName: issuer, fullName: full1, subscribeDate: '2026-12-15', tenor: '2Y', planScale: 7.5, status: 'unknown' },
+        { shortName: '26华新K2', securityId: '246498.SH', issuerName: issuer, fullName: full2, subscribeDate: '2026-12-15', tenor: '5Y', planScale: 7.5, status: 'unknown' },
+      ],
+    },
+  });
+  assert.equal(patch.shortName, '26华新K1/K2');
+  assert.deepEqual(Array.from(patch.shortNames), ['26华新K1', '26华新K2']);
+  assert.equal(patch.durationText, '2/5Y');
+  assert.equal(patch.fullName, `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)`);
 });

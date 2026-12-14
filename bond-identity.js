@@ -26,6 +26,8 @@ export function splitBondNames(value = "") {
   return parts.map((part, i) => {
     const name = bondName(part);
     if (i && /^\d+$/.test(name)) return base.replace(/\d+$/, name.padStart(base.match(/\d+$/)?.[0].length || 0, "0")) + suffix;
+    const tagMatch = i ? name.match(/^([A-Z]{1,2})\d+$/) : null;
+    if (tagMatch && new RegExp(`${tagMatch[1]}\\d+$`).test(base)) return base.replace(new RegExp(`${tagMatch[1]}\\d+$`), name) + suffix;
     if (i && /^[A-Z]\d+$/.test(name) && /[A-Z]\d+$/.test(base)) return base.replace(/[A-Z]\d+$/, name) + suffix;
     if (i && /^[A-Z]$/.test(name)) {
       if (/[A-Z]\d+$/.test(base)) return base.replace(/[A-Z]\d+$/, name) + suffix;
@@ -87,12 +89,20 @@ function issueName(value) {
     .replace(/\([A-Z]\)$/, "");
 }
 
+function compatibleBondIssuanceDates(a = {}, b = {}, { sameSeries = false } = {}) {
+  if (compatibleIssuanceDates(a.subscribeDate, b.subscribeDate, { sameSeries })) return true;
+  if (a.issueStartDate && b.issueStartDate && a.issueStartDate === b.issueStartDate) return true;
+  return false;
+}
+
 export function sameIssuance(a = {}, b = {}) {
   if (a.issuerName && b.issuerName && bondName(a.issuerName) !== bondName(b.issuerName)) return false;
   const letterSeries = sameTrancheSeries(a.shortName, b.shortName);
-  if (!compatibleIssuanceDates(a.subscribeDate, b.subscribeDate, { sameSeries: letterSeries })) return false;
+  if (!compatibleBondIssuanceDates(a, b, { sameSeries: letterSeries })) return false;
   if (letterSeries) return true;
-  return Boolean(a.issuerName && b.issuerName && a.subscribeDate && b.subscribeDate
+  const hasDateA = Boolean(a.subscribeDate || a.issueStartDate);
+  const hasDateB = Boolean(b.subscribeDate || b.issueStartDate);
+  return Boolean(a.issuerName && b.issuerName && hasDateA && hasDateB
     && a.fullName && b.fullName && issueName(a.fullName) === issueName(b.fullName));
 }
 
@@ -153,7 +163,7 @@ export function validateIssueGroup(group, normalized = {}, query = {}) {
     if (entry.issuerName && normalized.issuerName && bondName(entry.issuerName) !== bondName(normalized.issuerName)) return false;
     const sameSeriesWithTarget = sameTrancheSeries(entry.shortName, target.shortName)
       || bondName(entry.shortName) === bondName(target.shortName);
-    if (!compatibleIssuanceDates(entry.subscribeDate, normalized.subscribeDate, { sameSeries: sameSeriesWithTarget })) return false;
+    if (!compatibleBondIssuanceDates(entry, normalized, { sameSeries: sameSeriesWithTarget })) return false;
     if (!abs && entry.fullName && normalized.fullName && issueName(entry.fullName) !== issueName(normalized.fullName)) return false;
     if (abs && anchorAbsPlan) {
       const entryAbsPlan = absPlanIdentity(entry.fullName) || absPlanIdentity(entry.planIdentity);
@@ -165,6 +175,7 @@ export function validateIssueGroup(group, normalized = {}, query = {}) {
       fullName: normalized.fullName || anchor.fullName,
       issuerName: normalized.issuerName || anchor.issuerName,
       subscribeDate: normalized.subscribeDate || anchor.subscribeDate,
+      issueStartDate: normalized.issueStartDate || anchor.issueStartDate,
     })
       || (abs && entry.planIdentity && entry.planIdentity === anchor.planIdentity));
   });

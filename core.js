@@ -1,4 +1,4 @@
-import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261214v555312142137";
+import { normalizeMarketImpliedRating } from "./bond-ratings.js?v=20261214v555312142218";
 
 export const DEFAULT_STATE = {
   version: 5,
@@ -447,6 +447,15 @@ export function expandCombinedShortNames(value = "") {
       return `${absTrancheBase[1]}${part}`;
     })].map((name) => name + label);
   }
+  const letterNumberBase = first.match(/^(.*?)([A-Z]{1,2})(\d{1,2})$/i);
+  if (letterNumberBase && /[\p{Script=Han}]/u.test(letterNumberBase[1])
+    && !/(?:MTN|SCP|CP|PPN|PRN|ABN|ABS|GN|NCD|DRN|CB|EB)$/i.test(letterNumberBase[1] + letterNumberBase[2])
+    && parts.slice(1).every((part) => new RegExp(`^${escapeRegExp(letterNumberBase[2])}\\d{1,2}$`, "i").test(part))) {
+    const tag = letterNumberBase[2].toUpperCase();
+    const width = letterNumberBase[3].length;
+    return [first, ...parts.slice(1).map((part) => `${letterNumberBase[1]}${tag}${part.slice(tag.length).padStart(width, "0")}`)]
+      .map((name) => name + label);
+  }
   const numberBase = first.match(/^(.*?)(\d{1,3})$/);
   if (numberBase && /[\p{Script=Han}A-Z]/iu.test(numberBase[1]) && parts.slice(1).every((part) => /^\d{1,3}$/.test(part))) {
     const width = numberBase[2].length;
@@ -490,6 +499,16 @@ function combineShortNames(names) {
     const baseCode = letterPair[2].toUpperCase().charCodeAt(0);
     if (suffixes.every((suffix, index) => suffix && suffix.charCodeAt(0) === baseCode + index)) {
       return `${first}/${suffixes.slice(1).join("/")}${sharedLabel}`;
+    }
+  }
+  const taggedNumber = first.match(/^(\d{2}[^\dA-Z\s]{1,12})([A-Z]{1,2}\d{1,2})$/i);
+  if (taggedNumber) {
+    const tagLetters = taggedNumber[2].match(/^([A-Z]{1,2})/i)[1];
+    if (!/^(?:CP|GN|CB|EB)$/i.test(tagLetters)) {
+      const suffixes = cores.map((name) => name.match(new RegExp(`^${escapeRegExp(taggedNumber[1])}(${escapeRegExp(tagLetters)}\\d{1,2})$`, "i"))?.[1]?.toUpperCase());
+      if (suffixes.every(Boolean)) {
+        return `${taggedNumber[1]}${suffixes.join("/")}${sharedLabel}`;
+      }
     }
   }
   const firstNumber = first.match(/^(.*?)(\d+)$/);

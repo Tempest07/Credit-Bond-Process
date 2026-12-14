@@ -245,3 +245,79 @@ test('QB dedicated bond/valuation/data adapter maps CDC, CSI and declines SHCH w
   assert.equal(csiRows.find(r => r.valuationType === '到期').reliability, '');
   assert.equal(csiRows.find(r => r.valuationType === '到期').valuationYield, 1.9);
 });
+
+test('QB siblingTrancheNames expands exchange letter-tagged, 2-digit serial, and A/B bonds while skipping interbank numbered serials', () => {
+  assert.deepEqual(__test__.siblingTrancheNames('26华新K1'), ['26华新K1', '26华新K2']);
+  assert.deepEqual(__test__.siblingTrancheNames('26华新K2'), ['26华新K2', '26华新K1', '26华新K3']);
+  assert.deepEqual(__test__.siblingTrancheNames('26华新Y5'), ['26华新Y5', '26华新Y4', '26华新Y6']);
+  assert.deepEqual(__test__.siblingTrancheNames('26青城15'), ['26青城15', '26青城14', '26青城16']);
+  assert.deepEqual(__test__.siblingTrancheNames('26沣控01'), ['26沣控01', '26沣控02']);
+  assert.deepEqual(__test__.siblingTrancheNames('26赣州银行债01A'), ['26赣州银行债01A', '26赣州银行债01B']);
+  assert.deepEqual(__test__.siblingTrancheNames('26江苏银行债07A(BC)'), ['26江苏银行债07A(BC)', '26江苏银行债07B(BC)']);
+  assert.deepEqual(__test__.siblingTrancheNames('26华远陆港MTN004A'), ['26华远陆港MTN004A', '26华远陆港MTN004B']);
+  assert.deepEqual(__test__.siblingTrancheNames('26榆林能源SCP003'), ['26榆林能源SCP003']);
+  assert.deepEqual(__test__.siblingTrancheNames('26国电CP014'), ['26国电CP014']);
+  assert.deepEqual(__test__.siblingTrancheNames('26测试MTN001'), ['26测试MTN001']);
+});
+
+test('QB primary same-day iss_strt_dt discovery finds 3-tranche and unusual-suffix siblings with strict issuer filtering and dedup', async () => {
+  const issuer = '华新建材集团股份有限公司';
+  const day = '2026-12-15';
+  const k1 = {
+    sec_shrt_nm: '26华新K1', ss_sec_code: '246497.SH', inst_nm: issuer, iss_strt_dt: 20261215,
+    sec_full_nm: `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种一)`, sec_trm: '2Y', sts: '发行中',
+  };
+  const k2 = {
+    sec_shrt_nm: '26华新K2', ss_sec_code: '246498.SH', inst_nm: issuer, iss_strt_dt: 20261215,
+    sec_full_nm: `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种二)`, sec_trm: '5Y', sts: '发行中',
+  };
+  const k3 = {
+    sec_shrt_nm: '26华新K3', ss_sec_code: '246499.SH', inst_nm: issuer, iss_strt_dt: 20261215,
+    sec_full_nm: `${issuer}2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种三)`, sec_trm: '10Y', sts: '发行中',
+  };
+  const unrelatedIssuer = {
+    sec_shrt_nm: '26首汽Y1', ss_sec_code: '246527.SH', inst_nm: '首汽租赁有限责任公司', iss_strt_dt: 20261215,
+    sec_full_nm: '首汽租赁有限责任公司2026年可续期公司债券(第一期)(品种一)', sec_trm: '1Y+N', sts: '发行中',
+  };
+  const qb3 = client((api, params) => {
+    if (api !== 'creditBondIssueInfo') return [];
+    if (params.iss_strt_dt === '20261215') return [k1, k2, k3, unrelatedIssuer];
+    if (params.sec_shrt_nm === '26华新K1') return [k1];
+    if (params.sec_shrt_nm === '26华新K2') return [k2];
+    return [];
+  }, [['246497.SH', { secShortName: '26华新K1', issuerName: issuer, secFullName: k1.sec_full_nm, issStartDate: day }]]);
+  qb3.scope.names.add('26华新K1');
+  const rows3 = await marketFallback(PRIMARY, { issuerFullName: issuer, startDate: '2026-12-01', endDate: '2026-12-20' }, qb3);
+  assert.deepEqual(rows3.map(r => r.secShortName), ['26华新K1', '26华新K2', '26华新K3']);
+  assert.equal(qb3.calls.filter(c => c.api === 'creditBondIssueInfo' && c.params.iss_strt_dt === '20261215').length, 1);
+
+  // Pre-issue S-code with unusual AN/BN suffix (not in basicByCode) discovers sibling via post-perName iss_strt_dt lookup.
+  const bank = '上饶银行股份有限公司';
+  const an = { sec_shrt_nm: '26上饶银行债01AN', ss_sec_code: 'S67703.IB', inst_nm: bank, iss_strt_dt: 20261215, sec_full_nm: `${bank}2026年第一期金融债券(品种一)`, sec_trm: '3Y', sts: '发行中' };
+  const bn = { sec_shrt_nm: '26上饶银行债01BN', ss_sec_code: 'S67702.IB', inst_nm: bank, iss_strt_dt: 20261215, sec_full_nm: `${bank}2026年第一期金融债券(品种二)`, sec_trm: '3Y', sts: '发行中' };
+  const qbBank = client((api, params) => {
+    if (api !== 'creditBondIssueInfo') return [];
+    if (params.iss_strt_dt === '20261215') return [an, bn, unrelatedIssuer];
+    return params.sec_shrt_nm === '26上饶银行债01AN' ? [an] : [];
+  });
+  qbBank.scope.names.add('26上饶银行债01AN');
+  const bankRows = await marketFallback(PRIMARY, { issuerFullName: bank, startDate: '2026-12-01', endDate: '2026-12-20' }, qbBank);
+  assert.deepEqual(bankRows.map(r => r.secShortName), ['26上饶银行债01AN', '26上饶银行债01BN']);
+
+  // Single-tranche bond without tranche marker and explicit secShortNameList never trigger iss_strt_dt query.
+  const single = { sec_shrt_nm: '26环球Y1', ss_sec_code: '246567.SH', inst_nm: '中国环球租赁有限公司', iss_strt_dt: 20261215, sec_full_nm: '中国环球租赁有限公司2026年可续期公司债券(第一期)', sec_trm: '3Y+N', sts: '发行中' };
+  const qbSingle = client((api, params) => {
+    assert.equal(params.iss_strt_dt, undefined, 'single-tranche bond without tranche marker must not query iss_strt_dt');
+    return params.sec_shrt_nm === '26环球Y1' ? [single] : [];
+  }, [['246567.SH', { secShortName: '26环球Y1', issuerName: single.inst_nm, secFullName: single.sec_full_nm, issStartDate: day }]]);
+  qbSingle.scope.names.add('26环球Y1');
+  const singleRows = await marketFallback(PRIMARY, { issuerFullName: single.inst_nm, startDate: '2026-12-01', endDate: '2026-12-20' }, qbSingle);
+  assert.deepEqual(singleRows.map(r => r.secShortName), ['26环球Y1']);
+
+  const qbExplicit = client((api, params) => {
+    assert.equal(params.iss_strt_dt, undefined, 'explicit secShortNameList must not query iss_strt_dt');
+    return params.sec_shrt_nm === '26华新K1' ? [k1] : [];
+  }, [['246497.SH', { secShortName: '26华新K1', issuerName: issuer, secFullName: k1.sec_full_nm, issStartDate: day }]]);
+  const explicitRows = await marketFallback(PRIMARY, { secShortNameList: ['26华新K1'], issuerFullName: issuer, startDate: '2026-12-01', endDate: '2026-12-20' }, qbExplicit);
+  assert.deepEqual(explicitRows.map(r => r.secShortName), ['26华新K1']);
+});

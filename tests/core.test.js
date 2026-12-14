@@ -1009,6 +1009,9 @@ test("expands combined slash short names when parsing project briefs without spl
   assert.deepEqual(expandCombinedShortNames("26青岛国信MTN010A/B"), ["26青岛国信MTN010A", "26青岛国信MTN010B"]);
   assert.deepEqual(expandCombinedShortNames("26越秀租赁MTN001A/B(绿色)"), ["26越秀租赁MTN001A(绿色)", "26越秀租赁MTN001B(绿色)"]);
   assert.deepEqual(expandCombinedShortNames("26广越07/08/09/10"), ["26广越07", "26广越08", "26广越09", "26广越10"]);
+  assert.deepEqual(expandCombinedShortNames("26华新K1/K2"), ["26华新K1", "26华新K2"]);
+  assert.deepEqual(expandCombinedShortNames("26华新K1/2"), ["26华新K1", "26华新K2"]);
+  assert.deepEqual(expandCombinedShortNames("26某司YK1/YK2"), ["26某司YK1", "26某司YK2"]);
   assert.deepEqual(expandCombinedShortNames("26广城04"), ["26广城04"]);
   assert.deepEqual(expandCombinedShortNames("3+3+3/5+5Y"), ["3+3+3/5+5Y"]);
   assert.deepEqual(expandCombinedShortNames("12/10"), ["12/10"]);

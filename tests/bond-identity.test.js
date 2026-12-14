@@ -144,3 +144,26 @@ test('validateIssueGroup rejects cross-plan ABS tranches even when planIdentity 
   assert.deepEqual(validated.tranches.map(t => t.shortName), ['26HX2A1', '26HX2A2']);
   assert.equal(validated.issueName, '西部-中泰-核信租赁2期资产支持专项计划');
 });
+
+test('sameIssuance accepts exact matching issueStartDate across 1-day subscribeDate delta while rejecting mismatched periods or missing issueStartDate', () => {
+  const k1 = {
+    shortName: '26华新K1',
+    securityId: '246497.SH',
+    issuerName: '华新建材集团股份有限公司',
+    fullName: '华新建材集团股份有限公司2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种一)',
+    subscribeDate: '2026-12-14',
+    issueStartDate: '2026-12-15',
+  };
+  const k2 = {
+    shortName: '26华新K2',
+    securityId: '246498.SH',
+    issuerName: '华新建材集团股份有限公司',
+    fullName: '华新建材集团股份有限公司2026年面向专业投资者公开发行科技创新公司债券(第一期)(品种二)',
+    subscribeDate: '2026-12-15',
+    issueStartDate: '2026-12-15',
+  };
+  assert.equal(sameIssuance(k1, k2), true);
+  assert.equal(sameIssuance({ ...k1, issueStartDate: '' }, { ...k2, issueStartDate: '' }), false);
+  assert.equal(sameIssuance(k1, { ...k2, fullName: '华新建材集团股份有限公司2026年面向专业投资者公开发行科技创新公司债券(第二期)(品种二)' }), false);
+  assert.equal(sameIssuance(k1, { ...k2, issueStartDate: '2026-12-16' }), false);
+});
