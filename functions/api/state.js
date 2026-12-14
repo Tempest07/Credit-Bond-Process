@@ -65,16 +65,18 @@ export async function onRequestPut(context) {
     });
     if (result.status === "conflict") {
       return json({
-        error: "云端已有其他来源保存的新版本；本次内容已保留为冲突快照",
+        error: "云端已有其他设备保存的新版本；本次内容已保留为冲突快照",
         code: "state_conflict",
         revision: result.revision,
         updatedAt: result.updatedAt,
+        remoteClientLabel: result.remoteClientLabel || "",
         conflictSnapshot: result.snapshot,
       }, 409);
     }
 
     return json({
       status: result.status,
+      autoRecovered: Boolean(result.autoRecovered),
       updatedAt: result.updatedAt,
       revision: result.revision,
       snapshot: result.snapshot,

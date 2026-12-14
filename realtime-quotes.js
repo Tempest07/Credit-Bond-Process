@@ -1,4 +1,4 @@
-import { dataProviderLabel } from './market-data-source.js?v=20261214v5554';
+import { dataProviderLabel } from './market-data-source.js?v=20261214v555412142322';
 
 const DEFAULT_ENDPOINT = "./api/dm/realtime-quotes";
 const DEFAULT_VALUATION_ENDPOINT = "./api/dm/realtime-valuations";

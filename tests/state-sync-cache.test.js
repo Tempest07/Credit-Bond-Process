@@ -54,6 +54,8 @@ function harness(errorName = "QuotaExceededError") {
     localBaseRevision: 7, cloudRevision: 7, cloudUpdatedAt: null,
     localChangeGeneration: 0, localDirtyAt: null, syncConflictActive: false,
     activeStateSnapshotId: "", cloudSaveQueue: Promise.resolve(),
+    lastReturnCloudSyncAt: 0, returnCloudSyncInFlight: false,
+    cancelScheduledProjectAutoSave: () => {},
     localStorage: { setItem(key, value) { if (storageError) throw storageError; storage.set(key, value); } },
     fetch: async (url, options = {}) => { requests.push({ url, options }); return reply(url, options); },
     showToast: message => toasts.push(message), authHeaders: () => ({}),
@@ -73,6 +75,7 @@ function harness(errorName = "QuotaExceededError") {
   loadFunctions(context, [
     "persistLocal", "setSyncStatus", "setCloudGate", "markLocalStateDirty", "persistState",
     "saveCloudState", "saveCloudStateSnapshot", "handleStateConflict", "loadCloudState",
+    "resolveConflictUseLocal", "resolveConflictUseCloud", "syncCloudStateOnReturn",
   ]);
   return {
     context, $, requests, toasts, storage, gates,
@@ -192,17 +195,20 @@ test("a real cloud failure returns false without a second storage exception and 
   assert.equal(h.$("#cloudGate").hidden, true);
 });
 
-test("cache failure never bypasses a real revision conflict or allows another PUT through the conflict gate", async () => {
+test("cache failure never bypasses a real revision conflict or allows another PUT through the conflict banner", async () => {
   const h = harness("SecurityError");
-  h.setReply(() => response(409, { revision: 12, updatedAt: "2026-10-25T12:00:00.000Z" }));
+  h.setReply(() => response(409, { revision: 12, remoteClientLabel: "Mac 浏览器", updatedAt: "2026-10-25T12:00:00.000Z" }));
   assert.equal(await h.context.saveCloudState({ source: "manual" }), false);
   assert.equal(h.context.syncConflictActive, true);
   assert.equal(h.context.cloudRevision, 12);
   assert.equal(h.context.localBaseRevision, 7);
   assert.equal(h.context.localStateDirty, true);
   assert.equal(h.context.state.projects[0].note, "unsaved edit");
-  assert.equal(h.$("#syncStatus").textContent, "检测到版本冲突");
+  assert.equal(h.$("#syncStatus").textContent, "检测到其他设备更新");
   assert.match(h.$("#syncDetail").textContent, /本机缓存未保存/);
+  assert.equal(h.$("#cloudGate").hidden, true, "conflict shows non-blocking banner instead of full-screen gate");
+  assert.equal(h.$("#syncConflictBanner").hidden, false);
+  assert.match(h.$("#syncConflictMessage").textContent, /Mac 浏览器.*版本 12/);
   assert.equal(h.$("#saveCloudButton").disabled, true);
   assert.equal(h.$("#exportDataButton").disabled, false);
   assert.equal(await h.context.saveCloudState({ source: "manual" }), false);
@@ -212,11 +218,11 @@ test("cache failure never bypasses a real revision conflict or allows another PU
   assert.equal(h.requests.length, 1);
 });
 
-test("dirty local edits survive a cloud GET and still use their original revision when cache writes fail", async () => {
+test("dirty local edits survive a cloud GET and open the non-blocking conflict banner on 409", async () => {
   const h = harness();
   h.context.localStateDirty = true;
   h.setReply((url, options) => options.method === "PUT"
-    ? response(409, { revision: 12 })
+    ? response(409, { revision: 12, remoteClientLabel: "Mac 浏览器" })
     : response(200, { data: { version: 5, issuers: [], absCreditApprovals: [], projects: [{ id: "remote" }], ftpCurve: {} }, revision: 12 }));
   await h.context.loadCloudState();
   assert.equal(h.requests.length, 2);
@@ -224,7 +230,92 @@ test("dirty local edits survive a cloud GET and still use their original revisio
   assert.equal(h.context.state.projects[0].id, "local");
   assert.equal(h.context.syncConflictActive, true);
   assert.equal(h.context.localStateDirty, true);
-  assert.equal(h.$("#cloudGate").hidden, false);
+  assert.equal(h.$("#cloudGate").hidden, true);
+  assert.equal(h.$("#syncConflictBanner").hidden, false);
   assert.equal(h.$("#saveCloudButton").disabled, true);
   assert.equal(h.$("#exportDataButton").disabled, false);
+});
+
+test("conflict banner buttons let the user either overwrite cloud with local or reload cloud state", async () => {
+  // 1. Overwrite cloud with local
+  const hLocal = harness(null);
+  hLocal.setReply(() => response(409, { revision: 12, remoteClientLabel: "Mac 浏览器" }));
+  await hLocal.context.saveCloudState({ source: "manual" });
+  assert.equal(hLocal.context.syncConflictActive, true);
+  assert.equal(hLocal.$("#syncConflictBanner").hidden, false);
+
+  hLocal.setReply(() => response(200, { revision: 13, updatedAt: "2026-10-25T12:05:00.000Z" }));
+  assert.equal(await hLocal.context.resolveConflictUseLocal(), true);
+  assert.equal(JSON.parse(hLocal.requests[1].options.body).expectedRevision, 12);
+  assert.equal(hLocal.context.syncConflictActive, false);
+  assert.equal(hLocal.context.cloudRevision, 13);
+  assert.equal(hLocal.context.localBaseRevision, 13);
+  assert.equal(hLocal.context.localStateDirty, false);
+  assert.equal(hLocal.$("#syncConflictBanner").hidden, true);
+  assert.equal(hLocal.$("#saveCloudButton").disabled, false);
+
+  // 2. Discard local and load cloud
+  const hCloud = harness(null);
+  hCloud.setReply(() => response(409, { revision: 15, remoteClientLabel: "Mac 浏览器" }));
+  await hCloud.context.saveCloudState({ source: "manual" });
+  assert.equal(hCloud.context.syncConflictActive, true);
+
+  hCloud.setReply(() => response(200, {
+    data: { version: 5, issuers: [{ legalName: "Mac 新主体" }], absCreditApprovals: [], projects: [{ id: "from-mac" }], ftpCurve: {} },
+    revision: 15,
+    updatedAt: "2026-10-25T12:06:00.000Z",
+  }));
+  assert.equal(await hCloud.context.resolveConflictUseCloud(), true);
+  hCloud.runTimers();
+  assert.equal(hCloud.context.syncConflictActive, false);
+  assert.equal(hCloud.context.localStateDirty, false);
+  assert.equal(hCloud.context.state.projects[0].id, "from-mac");
+  assert.equal(hCloud.context.cloudRevision, 15);
+  assert.equal(hCloud.$("#syncConflictBanner").hidden, true);
+});
+
+test("syncCloudStateOnReturn silently pulls newer cloud state when clean, guards mid-flight edits, and retries offline saves", async () => {
+  // 1. Clean idle tab pulls newer cloud revision silently
+  const h = harness(null);
+  h.setReply(() => response(200, {
+    data: { version: 5, issuers: [{ legalName: "云端更新主体" }], absCreditApprovals: [], projects: [{ id: "newer" }], ftpCurve: {} },
+    revision: 10,
+    updatedAt: "2026-10-25T12:10:00.000Z",
+  }));
+  assert.equal(await h.context.syncCloudStateOnReturn({ force: true }), true);
+  assert.equal(h.context.cloudRevision, 10);
+  assert.equal(h.context.localBaseRevision, 10);
+  assert.equal(h.context.state.projects[0].id, "newer");
+  assert.match(h.toasts.at(-1), /已自动同步云端最新资料/);
+
+  // 2. If user starts editing while GET is in flight, remote response does not overwrite local edits
+  const hRace = harness(null);
+  hRace.setReply(async () => {
+    hRace.context.localStateDirty = true;
+    hRace.context.state.projects[0].note = "user typed mid-fetch";
+    return response(200, {
+      data: { version: 5, issuers: [], absCreditApprovals: [], projects: [{ id: "remote-stale" }], ftpCurve: {} },
+      revision: 11,
+    });
+  });
+  assert.equal(await hRace.context.syncCloudStateOnReturn({ force: true }), false);
+  assert.equal(hRace.context.state.projects[0].note, "user typed mid-fetch");
+
+  // 3. Offline dirty edits auto-retry PUT on reconnect
+  const hOffline = harness(null);
+  hOffline.context.localStateDirty = true;
+  hOffline.context.cloudAvailable = false;
+  hOffline.setReply(() => response(200, { revision: 8, updatedAt: "2026-10-25T12:12:00.000Z" }));
+  assert.equal(await hOffline.context.syncCloudStateOnReturn({ force: true }), true);
+  assert.equal(hOffline.requests[0].options.method, "PUT");
+  assert.equal(hOffline.context.cloudAvailable, true);
+  assert.equal(hOffline.context.localStateDirty, false);
+});
+
+test("version history UI is removed in favor of the lightweight conflict banner", async () => {
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /id="stateHistoryButton"|id="stateHistoryPanel"/);
+  assert.match(html, /id="syncConflictBanner"/);
+  assert.match(html, /id="conflictUseLocalButton"/);
+  assert.match(html, /id="conflictUseCloudButton"/);
 });

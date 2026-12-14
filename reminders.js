@@ -1,5 +1,5 @@
-import { normalizeProjectRecord, trancheNeedsPayment } from "./lifecycle.js?v=20261214v5554";
-import { protocolTransferTodos } from "./protocol-transfer.js?v=20261214v5554";
+import { normalizeProjectRecord, trancheNeedsPayment } from "./lifecycle.js?v=20261214v555412142322";
+import { protocolTransferTodos } from "./protocol-transfer.js?v=20261214v555412142322";
 
 const BID_PENDING_STATUSES = new Set(["未投标", "待投标"]);
 const RESULT_PENDING_STATUSES = new Set(["已投标", "已投标结束", "已投标待结果"]);

@@ -1,29 +1,29 @@
-import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261214v5554';
-import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261214v5554';
-import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261214v5554';
-import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261214v5554';
-import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261214v5554';
-import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261214v5554';
+import { createPaymentReceiptPreview } from './payment-receipt-preview.js?v=20261214v555412142322';
+import { createPaymentReceiptWorkspace } from './payment-receipt-workspace-ui.js?v=20261214v555412142322';
+import { initializePaymentReceiptStatus } from './payment-receipt-status.js?v=20261214v555412142322';
+import { paymentReceiptReaderEntries, paymentReceiptReaderSelection, paymentReceiptReaderPreview, paymentReceiptPageLabel, paymentReceiptAmountDifference } from './payment-receipt-reader.js?v=20261214v555412142322';
+import { createPaymentReceiptNameResolver } from './payment-receipt-name-display.js?v=20261214v555412142322';
+import { normalizePaymentReceiptBondShortName } from './payment-receipt-names.js?v=20261214v555412142322';
 import {
   configureModelValuationAssist,
   updateModelValuationAssist,
   resetModelValuationAssist,
   refreshModelValuationUi,
-} from './valuation-assistant.js?v=20261214v5554';
-import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261214v5554';
-import { normalizeLookupPayload } from './bond-identity.js?v=20261214v5554';
-import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261214v5554';
-import { createProjectTargetNotes } from './project-target-note.js?v=20261214v5554';
-import { createProjectOfrActions } from './project-ofr-ui.js?v=20261214v5554';
-import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261214v5554';
-import { projectIntakeCutoff } from './project-intake-ai.js?v=20261214v5554';
-import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261214v5554';
-import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261214v5554';
-import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261214v5554';
-import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261214v5554';
-import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261214v5554';
-import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261214v5554';
-import { initDataSourceControl } from './data-source-control.js?v=20261214v5554';
+} from './valuation-assistant.js?v=20261214v555412142322';
+import { createOpinionFieldLocator } from './opinion-field-locator.js?v=20261214v555412142322';
+import { normalizeLookupPayload } from './bond-identity.js?v=20261214v555412142322';
+import { createIssuanceQueuePanel } from './issuance-queue-panel.js?v=20261214v555412142322';
+import { createProjectTargetNotes } from './project-target-note.js?v=20261214v555412142322';
+import { createProjectOfrActions } from './project-ofr-ui.js?v=20261214v555412142322';
+import { createProjectIntakeController } from './project-intake-ai-ui.js?v=20261214v555412142322';
+import { projectIntakeCutoff } from './project-intake-ai.js?v=20261214v555412142322';
+import { createPaymentReceiptMatchAiController } from './payment-receipt-match-ai-ui.js?v=20261214v555412142322';
+import { createPaymentReceiptBoundaryReview } from './payment-receipt-boundary-ui.js?v=20261214v555412142322';
+import { createPaymentReceiptFileIdentityReview } from './payment-receipt-file-identity-ui.js?v=20261214v555412142322';
+import { createPaymentReceiptManualIdentityEdit } from './payment-receipt-manual-identity-ui.js?v=20261214v555412142322';
+import { createPaymentTodoCodes } from './payment-todo-codes.js?v=20261214v555412142322';
+import { dataProviderLabel, dataSourceModeLabel, isMarketDataSource } from './market-data-source.js?v=20261214v555412142322';
+import { initDataSourceControl } from './data-source-control.js?v=20261214v555412142322';
 import {
   ABS_CREDIT_CODE,
   ABS_CREDIT_SCOPE_PROJECT,
@@ -74,7 +74,7 @@ import {
   linkAbsCreditApprovalToProject,
   upsertAbsCreditApproval,
   upsertIssuer,
-} from "./core.js?v=20261214v5554";
+} from "./core.js?v=20261214v555412142322";
 import {
   FTP_TENORS,
   PROJECT_STATUS_OPTIONS,
@@ -104,15 +104,15 @@ import {
   trancheNeedsPayment,
   updateProjectCutoff,
   upsertProject,
-} from "./lifecycle.js?v=20261214v5554";
-import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261214v5554";
-import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261214v5554";
+} from "./lifecycle.js?v=20261214v555412142322";
+import { ISSUANCE_FIELDS, ISSUANCE_OUTCOMES, validateRecognitionRequest, issuanceRecognitionContext } from "./issuance-recognition.js?v=20261214v555412142322";
+import { createSequentialIssuanceQueue, ISSUANCE_QUEUE_STATUS } from "./issuance-queue.js?v=20261214v555412142322";
 import {
   deriveIssuerAlias,
   extractIssuerLegalName,
   parseCreditText,
   parseHistoryText,
-} from "./history-parser.js?v=20261214v5554";
+} from "./history-parser.js?v=20261214v555412142322";
 import {
   buildProtocolTransferLedgerRows,
   excelDateSerialFromLocalDate,
@@ -129,23 +129,23 @@ import {
   removeProtocolTransfer,
   setProtocolTransferStep,
   upsertProtocolTransfer,
-} from "./protocol-transfer.js?v=20261214v5554";
+} from "./protocol-transfer.js?v=20261214v555412142322";
 import {
   BUILTIN_PROTOCOL_TRANSFER_TEMPLATES,
   matchProtocolTransferTemplate,
   protocolTransferTemplateById,
-} from "./protocol-transfer-templates.js?v=20261214v5554";
+} from "./protocol-transfer-templates.js?v=20261214v555412142322";
 import {
   extractProtocolTransferTemplateMetadata,
   patchProtocolTransferDocumentXml,
   protocolTransferApplicationFilename,
   validateProtocolTransferApplication,
-} from "./protocol-transfer-docx.js?v=20261214v5554";
+} from "./protocol-transfer-docx.js?v=20261214v555412142322";
 import {
   buildUnifiedReminders,
   markDailyMailSent,
   normalizeReminderState,
-} from "./reminders.js?v=20261214v5554";
+} from "./reminders.js?v=20261214v555412142322";
 import {
   applySecondaryPendingDraftRows,
   applyCodeMappingText,
@@ -173,11 +173,11 @@ import {
   upsertInventoryPositions,
   upsertSecondaryOrders,
   upsertSecondaryTrades,
-} from "./secondary-inventory.js?v=20261214v5554";
+} from "./secondary-inventory.js?v=20261214v555412142322";
 import {
   TRADE_RECORD_COLUMNS,
   TRADE_RECORD_FORMULA_COLUMNS,
-} from "./trade-record-converter.js?v=20261214v5554";
+} from "./trade-record-converter.js?v=20261214v555412142322";
 import {
   cloneTradeRecordDraftRows,
   createTradeRecordDraftRows,
@@ -188,16 +188,16 @@ import {
   tradeRecordDmRequestRows,
   updateTradeRecordDraftCell,
   validateTradeRecordDraftRows,
-} from "./trade-record-grid.js?v=20261214v5554";
+} from "./trade-record-grid.js?v=20261214v555412142322";
 import {
   applyTradeRecordRowsToState,
   buildTradeRecordRows,
   buildTradeRecordTableText,
-} from "./trade-record-ledger.js?v=20261214v5554";
-import { initializeDatePickers } from "./date-picker.js?v=20261214v5554";
-import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261214v5554";
-import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261214v5554";
-import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261214v5554";
+} from "./trade-record-ledger.js?v=20261214v555412142322";
+import { initializeDatePickers } from "./date-picker.js?v=20261214v555412142322";
+import { initializeRealtimeQuotes } from "./realtime-quotes.js?v=20261214v555412142322";
+import { createResultConnectingOrb } from "./result-connecting-orb.js?v=20261214v555412142322";
+import { readLocalBetaPolicy, localBetaSyncText, localBetaManualHeaders } from "./local-beta-policy.js?v=20261214v555412142322";
 import {
   PROJECT_SCREENSHOT_BRANCHES,
   cleanProjectScreenshotBondFullName,
@@ -206,35 +206,35 @@ import {
   mergeProjectScreenshotOcrPasses,
   parseProjectScreenshotOcrText,
   selectReliableProjectScreenshotSuggestion,
-} from "./project-screenshot-ocr.js?v=20261214v5554";
+} from "./project-screenshot-ocr.js?v=20261214v555412142322";
 import {
   buildProjectScreenshotAnalysisTiles,
   detectProjectScreenshotKeyColumns,
   projectScreenshotLineCoverageMatches,
-} from "./project-screenshot-layout.js?v=20261214v5554";
+} from "./project-screenshot-layout.js?v=20261214v555412142322";
 import {
   inspectProjectScreenshotImageHeader,
   projectScreenshotCompositeBackground,
   projectScreenshotResizeDimensions,
   projectScreenshotResizeRetainsReadableWidth,
-} from "./project-screenshot-image.js?v=20261214v5554";
+} from "./project-screenshot-image.js?v=20261214v555412142322";
 import {
   applyPaymentReceiptArchiveMutation,
   applyPaymentReceiptCoverageMutation,
   buildPaymentReceiptOriginalFileTree,
   buildPaymentReceiptCoverage,
   normalizePaymentReceiptPageGroups,
-} from "./payment-receipts.js?v=20261214v5554";
+} from "./payment-receipts.js?v=20261214v555412142322";
 import {
   buildIssuerSearchIndex,
   searchIssuerIndex,
-} from "./issuer-search.js?v=20261214v5554";
+} from "./issuer-search.js?v=20261214v555412142322";
 import {
   formatStateChangeSummary,
   statePayloadEquals,
-} from "./state-history.js?v=20261214v5554";
-import { initializeBondList } from "./bond-list-editor.js?v=20261214v5554";
-import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261214v5554";
+} from "./state-history.js?v=20261214v555412142322";
+import { initializeBondList } from "./bond-list-editor.js?v=20261214v555412142322";
+import { normalizeBondSettlementDate, settlementDateWarnings } from "./bond-settlement-calendar.js?v=20261214v555412142322";
 
 const LOCAL_BETA = readLocalBetaPolicy(location.hostname, window.__BOND_LOCAL_BETA__);
 const LOCAL_KEY = "credit-bond-process-state-v1";
@@ -341,10 +341,8 @@ let cloudRevision = Number.isInteger(localBaseRevision) ? localBaseRevision : 0;
 let cloudUpdatedAt = null;
 let syncConflictActive = false;
 let activeStateSnapshotId = "";
-let stateHistoryEntries = [];
-let stateHistorySelectedId = "";
-let stateHistorySelectedSnapshot = null;
-let stateHistoryTrigger = null;
+let lastReturnCloudSyncAt = 0;
+let returnCloudSyncInFlight = false;
 let idleLastActivityAt = Date.now();
 let idleWarningTimer = null;
 let idleCountdownTimer = null;
@@ -543,8 +541,17 @@ async function initialize() {
   });
   void dataSourceControl.ready.then(refreshMarketDataLabels);
   window.addEventListener('bond-data-source-change', handleDataSourceChange);
-  window.addEventListener('focus', recheckPaymentTodoCodesOnReturn);
-  document.addEventListener('visibilitychange', recheckPaymentTodoCodesOnReturn);
+  window.addEventListener('focus', () => {
+    recheckPaymentTodoCodesOnReturn();
+    void syncCloudStateOnReturn();
+  });
+  document.addEventListener('visibilitychange', () => {
+    recheckPaymentTodoCodesOnReturn();
+    if (!document.hidden) void syncCloudStateOnReturn();
+  });
+  window.addEventListener('online', () => {
+    void syncCloudStateOnReturn({ force: true });
+  });
   realtimeQuoteController = initializeRealtimeQuotes({ onToast: showToast, getDataSourceMode: dataSourceControl.getMode });
   configureLocalBetaQuotes(realtimeQuoteController);
   bondListController = initializeBondList({ onToast: showToast, onAccessChange: syncBondListCloudGate, getDataSourceMode: dataSourceControl.getMode, projectOffers: true });
@@ -579,7 +586,7 @@ async function initialize() {
   initializeDatePickers();
   initializeHistoryImport();
   bindDataActions();
-  bindStateHistory();
+  bindSyncConflictActions();
   initializeIdleExit();
   initializeLiquidMotion();
   resetProjectDmWorkspace({ preserveCurrentAsHistory: false, showToastMessage: false });
@@ -9584,7 +9591,7 @@ async function ensureCloudStateSyncedForMail({ source = "autosave" } = {}) {
     return { ok: false, reason: "draft", error: "当前项目备注尚未保存，请先保存后再操作邮件。" };
   }
   if (syncConflictActive) {
-    return { ok: false, reason: "conflict", error: "检测到云端版本冲突，请先在“版本历史”处理冲突后再操作邮件。" };
+    return { ok: false, reason: "conflict", error: "检测到其他设备有新版本，请先在页面顶部选择“以本机覆盖云端”或“放弃本机并用云端”。" };
   }
   for (let pass = 0; pass < 5; pass += 1) {
     const pendingQueue = cloudSaveQueue;
@@ -9593,7 +9600,7 @@ async function ensureCloudStateSyncedForMail({ source = "autosave" } = {}) {
       return { ok: false, reason: "draft", error: "当前项目备注尚未保存，请先保存后再操作邮件。" };
     }
     if (syncConflictActive) {
-      return { ok: false, reason: "conflict", error: "检测到云端版本冲突，请先在“版本历史”处理冲突后再操作邮件。" };
+      return { ok: false, reason: "conflict", error: "检测到其他设备有新版本，请先在页面顶部选择“以本机覆盖云端”或“放弃本机并用云端”。" };
     }
     if (cloudSaveQueue !== pendingQueue) continue;
     if (!localStateDirty && !saveCloudState._pending) {
@@ -9608,7 +9615,7 @@ async function ensureCloudStateSyncedForMail({ source = "autosave" } = {}) {
         ok: false,
         reason: syncConflictActive ? "conflict" : "sync_failed",
         error: syncConflictActive
-          ? "检测到云端版本冲突，请先在“版本历史”处理冲突后再操作邮件。"
+          ? "检测到其他设备有新版本，请先在页面顶部选择“以本机覆盖云端”或“放弃本机并用云端”。"
           : "最新项目修改尚未同步到云端 D1，请先完成同步后再预览或发送邮件。",
       };
     }
@@ -13645,7 +13652,6 @@ function syncModalOpenState() {
     !$("#prepaymentEntryPanel").hidden
       || !$("#paymentReceiptRegroupPanel").hidden
       || !$("#paymentReceiptExplorerPanel").hidden
-      || !$("#stateHistoryPanel").hidden
       || !$("#idleExitPanel").hidden,
   );
 }
@@ -15962,246 +15968,108 @@ function bindDataActions() {
   });
 }
 
-function bindStateHistory() {
-  $("#stateHistoryButton").addEventListener("click", (event) => openStateHistory(event.currentTarget));
-  $("#stateHistoryCloseButton").addEventListener("click", closeStateHistory);
-  $("#stateHistoryPanel").addEventListener("click", (event) => {
-    if (event.target === event.currentTarget) closeStateHistory();
-  });
-  $("#stateHistoryList").addEventListener("click", (event) => {
-    const card = event.target.closest("[data-state-snapshot-id]");
-    if (card) void selectStateSnapshot(card.dataset.stateSnapshotId);
-  });
-  $("#stateHistoryDetail").addEventListener("click", (event) => {
-    if (event.target.closest("[data-download-state-snapshot]")) downloadSelectedStateSnapshot();
-    if (event.target.closest("[data-revert-state-snapshot]")) void revertSelectedStateSnapshot();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$("#stateHistoryPanel").hidden) closeStateHistory();
-  });
+function bindSyncConflictActions() {
+  $("#conflictUseLocalButton")?.addEventListener("click", () => void resolveConflictUseLocal());
+  $("#conflictUseCloudButton")?.addEventListener("click", () => void resolveConflictUseCloud());
 }
 
-async function openStateHistory(trigger = null) {
-  stateHistoryTrigger = trigger || document.activeElement;
-  $("#stateHistoryPanel").hidden = false;
-  syncModalOpenState();
-  $(".state-history-dialog")?.focus({ preventScroll: true });
-  await loadStateHistory();
-}
-
-function closeStateHistory() {
-  $("#stateHistoryPanel").hidden = true;
-  syncModalOpenState();
-  stateHistoryTrigger?.focus?.({ preventScroll: true });
-  stateHistoryTrigger = null;
-}
-
-async function loadStateHistory({ selectId = stateHistorySelectedId } = {}) {
-  $("#stateHistoryList").innerHTML = '<div class="empty-state"><strong>正在读取版本历史...</strong></div>';
+async function resolveConflictUseLocal() {
+  if (!syncConflictActive) return false;
+  const localBtn = $("#conflictUseLocalButton");
+  const cloudBtn = $("#conflictUseCloudButton");
+  if (localBtn) localBtn.disabled = true;
+  if (cloudBtn) cloudBtn.disabled = true;
   try {
-    const response = await fetch(`${STATE_HISTORY_URL}?limit=50`, {
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: authHeaders(),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const payload = await response.json();
-    stateHistoryEntries = payload.snapshots || [];
-    renderStateHistoryList();
-    const targetId = selectId && stateHistoryEntries.some((entry) => entry.id === selectId)
-      ? selectId
-      : stateHistoryEntries[0]?.id;
-    if (targetId) await selectStateSnapshot(targetId);
-  } catch (error) {
-    $("#stateHistoryList").innerHTML = `<div class="empty-state"><strong>版本历史读取失败</strong><span>${escapeHtml(error.message || "请稍后重试")}</span></div>`;
-  }
-}
-
-function renderStateHistoryList() {
-  if (!stateHistoryEntries.length) {
-    $("#stateHistoryList").innerHTML = '<div class="empty-state"><strong>暂无版本快照</strong></div>';
-    return;
-  }
-  $("#stateHistoryList").innerHTML = stateHistoryEntries.map((entry) => {
-    const current = entry.status === "accepted" && entry.revision === cloudRevision;
-    const badgeClass = entry.status === "conflict" ? "conflict" : current ? "current" : "";
-    const badge = entry.status === "conflict" ? "冲突副本" : current ? "当前版本" : `版本 ${entry.revision}`;
-    const title = entry.status === "conflict"
-      ? `来自版本 ${entry.baseRevision ?? "未知"} 的候选`
-      : `版本 ${entry.revision}`;
-    return `
-      <button class="state-history-card ${entry.status === "conflict" ? "conflict" : ""} ${entry.id === stateHistorySelectedId ? "active" : ""}" type="button" data-state-snapshot-id="${escapeAttribute(entry.id)}">
-        <span class="state-history-card-head">
-          <strong>${escapeHtml(title)}</strong>
-          <span class="state-history-badge ${badgeClass}">${escapeHtml(badge)}</span>
-        </span>
-        <span class="state-history-card-summary">${escapeHtml(formatStateChangeSummary(entry.summary))}</span>
-        <span class="state-history-card-meta">
-          <span>${escapeHtml(formatStateSnapshotTime(entry.savedAt))}</span>
-          <span>${escapeHtml(entry.clientLabel || stateSaveReasonLabel(entry.saveReason))}</span>
-        </span>
-      </button>
-    `;
-  }).join("");
-}
-
-let stateHistorySelectSequence = 0;
-let stateHistorySelectController = null;
-
-async function selectStateSnapshot(snapshotId) {
-  const sequence = ++stateHistorySelectSequence;
-  stateHistorySelectController?.abort();
-  const controller = new AbortController();
-  stateHistorySelectController = controller;
-  stateHistorySelectedId = snapshotId;
-  stateHistorySelectedSnapshot = null;
-  renderStateHistoryList();
-  $("#stateHistoryDetail").innerHTML = '<div class="empty-state"><strong>正在读取快照...</strong></div>';
-  try {
-    const response = await fetch(`${STATE_HISTORY_URL}/${encodeURIComponent(snapshotId)}`, {
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: authHeaders(),
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const payload = await response.json();
-    if (sequence !== stateHistorySelectSequence || stateHistorySelectedId !== snapshotId) return;
-    stateHistorySelectedSnapshot = payload.snapshot;
-    renderStateHistoryDetail(payload.snapshot);
-  } catch (error) {
-    if (error?.name === "AbortError" || sequence !== stateHistorySelectSequence) return;
-    $("#stateHistoryDetail").innerHTML = `<div class="empty-state"><strong>快照读取失败</strong><span>${escapeHtml(error.message || "请稍后重试")}</span></div>`;
-  }
-}
-
-function renderStateHistoryDetail(snapshot) {
-  const current = snapshot.status === "accepted" && snapshot.revision === cloudRevision;
-  const title = snapshot.status === "conflict"
-    ? "冲突候选快照"
-    : current ? `当前版本 ${snapshot.revision}` : `历史版本 ${snapshot.revision}`;
-  const groups = stateHistoryChangeGroups(snapshot.summary);
-  $("#stateHistoryDetail").innerHTML = `
-    <div class="state-history-detail-content">
-      <div>
-        <span class="step">${snapshot.status === "conflict" ? "CONFLICT" : "SNAPSHOT"}</span>
-        <h3>${escapeHtml(title)}</h3>
-      </div>
-      <div class="state-history-detail-meta">
-        <div><span>保存时间</span><strong>${escapeHtml(formatStateSnapshotTime(snapshot.savedAt))}</strong></div>
-        <div><span>保存来源</span><strong>${escapeHtml(snapshot.clientLabel || "未标记设备")} · ${escapeHtml(stateSaveReasonLabel(snapshot.saveReason))}</strong></div>
-        <div><span>基于版本</span><strong>${snapshot.baseRevision ?? "初始版本"}</strong></div>
-        <div><span>快照大小</span><strong>${escapeHtml(formatStateSnapshotBytes(snapshot.byteSize))}</strong></div>
-      </div>
-      <div class="state-history-changes">
-        ${groups.length ? groups.map((group) => `
-          <div class="state-history-change-group">
-            <span>${escapeHtml(group.label)}</span>
-            <strong>${escapeHtml(group.counts)}</strong>
-            ${group.items ? `<div class="state-history-change-items">${escapeHtml(group.items)}</div>` : ""}
-          </div>
-        `).join("") : '<div class="state-history-change-group"><strong>内容无变化</strong></div>'}
-      </div>
-      ${snapshot.status === "conflict" ? '<p class="form-note danger">该快照来自过期 revision，已被安全保留，但从未覆盖云端当前版本。</p>' : ""}
-      <div class="state-history-detail-actions">
-        <button class="button subtle" type="button" data-download-state-snapshot>导出此快照</button>
-        <button class="button primary" type="button" data-revert-state-snapshot>${current ? "重新载入此版本" : "回溯为当前版本"}</button>
-      </div>
-    </div>
-  `;
-}
-
-function stateHistoryChangeGroups(summary = {}) {
-  const labels = {
-    issuers: "主体库",
-    absCreditApprovals: "50217 批单",
-    projects: "项目台账",
-    protocolTransfers: "协议转让",
-    secondaryInventoryPositions: "二级库存",
-    secondaryOrders: "二级挂单",
-    secondaryTrades: "二级成交",
-  };
-  const groups = Object.entries(labels).flatMap(([key, label]) => {
-    const change = summary?.collections?.[key] || {};
-    const counts = [];
-    if (change.added) counts.push(`新增 ${change.added}`);
-    if (change.updated) counts.push(`修改 ${change.updated}`);
-    if (change.removed) counts.push(`删除 ${change.removed}`);
-    if (!counts.length) return [];
-    return [{
-      label,
-      counts: counts.join(" / "),
-      items: (change.items || []).map((item) => `${stateChangeTypeLabel(item.type)} ${item.label}`).join("、"),
-    }];
-  });
-  if (summary?.settings?.length) {
-    groups.push({ label: "其他设置", counts: summary.settings.map((item) => item.label).join("、") + "有改动", items: "" });
-  }
-  return groups;
-}
-
-function downloadSelectedStateSnapshot() {
-  const snapshot = stateHistorySelectedSnapshot;
-  if (!snapshot?.data) return;
-  const blob = new Blob([JSON.stringify(snapshot.data, null, 2)], { type: "application/json" });
-  downloadBlob(`credit-bond-snapshot-${snapshot.revision ?? "conflict"}-${snapshot.savedAt.slice(0, 10)}.json`, blob);
-}
-
-async function revertSelectedStateSnapshot() {
-  const snapshot = stateHistorySelectedSnapshot;
-  if (!snapshot) return;
-  const confirmed = window.confirm("确定使用这个快照创建新的当前版本吗？现有版本会保留在历史中。");
-  if (!confirmed) return;
-  cancelScheduledProjectAutoSave();
-  try {
-    await cloudSaveQueue.catch(() => {});
-    const response = await fetch(`${STATE_HISTORY_URL}/${encodeURIComponent(snapshot.id)}`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify({
-        action: "revert",
-        expectedRevision: cloudRevision,
-        meta: stateSaveMeta("revert"),
-      }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      if (response.status === 409) handleStateConflict(payload);
-      throw new Error(payload.error || `HTTP ${response.status}`);
-    }
-    state = normalizeLoadedState(payload.data);
-    cloudRevision = Number(payload.revision || 0);
+    syncConflictActive = false;
     localBaseRevision = cloudRevision;
-    cloudUpdatedAt = payload.updatedAt || state.updatedAt || null;
+    const banner = $("#syncConflictBanner");
+    if (banner) banner.hidden = true;
+    const ok = await saveCloudState({ source: "manual", markChange: false });
+    if (ok && !syncConflictActive) {
+      showToast("已用本机内容覆盖云端。");
+    }
+    return ok;
+  } finally {
+    if (localBtn) localBtn.disabled = false;
+    if (cloudBtn) cloudBtn.disabled = false;
+  }
+}
+
+async function resolveConflictUseCloud() {
+  if (!syncConflictActive) return false;
+  const localBtn = $("#conflictUseLocalButton");
+  const cloudBtn = $("#conflictUseCloudButton");
+  if (localBtn) localBtn.disabled = true;
+  if (cloudBtn) cloudBtn.disabled = true;
+  try {
+    if (typeof cancelScheduledProjectAutoSave === "function") cancelScheduledProjectAutoSave();
+    syncConflictActive = false;
     localStateDirty = false;
     localDirtyAt = null;
-    syncConflictActive = false;
-    cloudAvailable = true;
+    const banner = $("#syncConflictBanner");
+    if (banner) banner.hidden = true;
     persistLocal();
-    renderStateDependentViews();
-    setCloudGate(false, { state: "success" });
-    setSyncStatus("D1 已回溯", `云端版本 ${cloudRevision} 已确认`);
-    showToast(`已创建云端版本 ${cloudRevision}，原版本仍保留。`);
-    await loadStateHistory({ selectId: payload.snapshot?.id || snapshot.id });
-  } catch (error) {
-    showToast(`回溯失败：${error.message}`);
+    await loadCloudState();
+    if (cloudAvailable && !syncConflictActive) {
+      showToast("已载入云端最新资料。");
+    }
+    return cloudAvailable && !syncConflictActive;
+  } finally {
+    if (localBtn) localBtn.disabled = false;
+    if (cloudBtn) cloudBtn.disabled = false;
   }
 }
 
-function stateSaveReasonLabel(reason) {
-  return ({
-    autosave: "自动保存",
-    manual: "手动同步",
-    import: "导入资料库",
-    idle: "空闲退出保存",
-    revert: "版本回溯",
-    migration: "历史迁移",
-  })[reason] || "保存";
-}
-
-function stateChangeTypeLabel(type) {
-  return ({ added: "新增", updated: "修改", removed: "删除" })[type] || "变更";
+async function syncCloudStateOnReturn({ force = false } = {}) {
+  if (returnCloudSyncInFlight || syncConflictActive || saveCloudState._pending) return false;
+  if (typeof document !== "undefined" && document.hidden) return false;
+  const now = Date.now();
+  if (!force && now - lastReturnCloudSyncAt < 15_000) return false;
+  if (localStateDirty) {
+    if (!cloudAvailable) {
+      lastReturnCloudSyncAt = now;
+      return saveCloudState({ source: "autosave", markChange: false });
+    }
+    return false;
+  }
+  returnCloudSyncInFlight = true;
+  lastReturnCloudSyncAt = now;
+  try {
+    const response = await fetch(API_URL, { cache: "no-store", credentials: "same-origin", headers: authHeaders() });
+    if (response.status === 401) {
+      clearAuthSession();
+      redirectToGatewayLogin();
+      return false;
+    }
+    if (!response.ok) return false;
+    const remote = await response.json();
+    if (localStateDirty || syncConflictActive || saveCloudState._pending) return false;
+    const remoteState = remote.data?.issuers ? normalizeLoadedState(remote.data) : structuredClone(DEFAULT_STATE);
+    const remoteRevision = Number(remote.revision || 0);
+    const prevRevision = cloudRevision;
+    const changed = remoteRevision > prevRevision || !cloudAvailable;
+    if (!changed) return true;
+    state = remoteState;
+    cloudRevision = remoteRevision;
+    localBaseRevision = remoteRevision;
+    cloudUpdatedAt = remote.updatedAt || remoteState.updatedAt || null;
+    cloudAvailable = true;
+    persistLocal();
+    const banner = $("#syncConflictBanner");
+    if (banner) banner.hidden = true;
+    setSyncStatus(
+      isLocalApiMode() ? "本地 D1 已同步" : "D1 已同步",
+      `云端版本 ${cloudRevision} · ${formatStateSnapshotTime(cloudUpdatedAt)}`,
+    );
+    setCloudGate(false, { state: "success" });
+    renderStateDependentViews();
+    if (remoteRevision > prevRevision) showToast("已自动同步云端最新资料。");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    returnCloudSyncInFlight = false;
+  }
 }
 
 function formatStateSnapshotTime(value) {
@@ -16216,13 +16084,6 @@ function formatStateSnapshotTime(value) {
     second: "2-digit",
     hour12: false,
   }).format(date);
-}
-
-function formatStateSnapshotBytes(value) {
-  const bytes = Number(value || 0);
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${round(bytes / 1024, 1)} KB`;
-  return `${round(bytes / 1024 / 1024, 2)} MB`;
 }
 
 function initializeIdleExit() {
@@ -16426,6 +16287,11 @@ async function loadCloudState() {
       updateAuthUi();
     }
     cloudAvailable = true;
+    if (!preserveDirtyLocal) {
+      syncConflictActive = false;
+      const banner = $("#syncConflictBanner");
+      if (banner) banner.hidden = true;
+    }
     persistLocal();
     setSyncStatus(
       preserveDirtyLocal ? "发现本机待同步数据" : isLocalApiMode() ? "本地 D1 已连接" : "D1 已连接",
@@ -16537,6 +16403,9 @@ async function saveCloudStateSnapshot(snapshot, { generation, source }) {
       localDirtyAt = null;
     }
     cloudAvailable = true;
+    syncConflictActive = false;
+    const banner = $("#syncConflictBanner");
+    if (banner) banner.hidden = true;
     persistLocal();
     setSyncStatus(
       localStateDirty ? "本机仍有待同步修改" : isLocalApiMode() ? "本地 D1 已同步" : "D1 已确认",
@@ -16569,13 +16438,16 @@ function handleStateConflict(payload = {}) {
   cloudUpdatedAt = payload.updatedAt || cloudUpdatedAt;
   localStateDirty = true;
   persistLocal();
-  setSyncStatus("检测到版本冲突", `云端当前为版本 ${cloudRevision}；本机内容已保留为冲突快照`);
-  setCloudGate(true, {
-    state: "error",
-    title: "另一来源已先保存",
-    detail: "本机内容没有覆盖云端，且已保留为冲突快照。请打开“版本历史”查看改动，并选择要恢复为当前版本的快照。",
-  });
-  if ($("#projectAutosaveStatus")) $("#projectAutosaveStatus").textContent = "存在冲突，已保留快照";
+  const sourceText = payload.remoteClientLabel ? `来自 ${payload.remoteClientLabel} 的` : "其他设备保存的";
+  const banner = $("#syncConflictBanner");
+  if (banner) banner.hidden = false;
+  const message = $("#syncConflictMessage");
+  if (message) {
+    message.textContent = `云端已有${sourceText}新版本（版本 ${cloudRevision}），本机修改尚未上传。`;
+  }
+  setSyncStatus("检测到其他设备更新", `云端当前为版本 ${cloudRevision}，请在顶部选择保留本机或载入云端`);
+  setCloudGate(false, { state: "success" });
+  if ($("#projectAutosaveStatus")) $("#projectAutosaveStatus").textContent = "检测到其他设备更新，请在顶部确认";
 }
 
 function persistState({ source = "autosave" } = {}) {
@@ -16727,7 +16599,7 @@ function setCloudGate(locked, options = {}) {
   gate.hidden = !locked;
   gate.classList.remove("cloud-gate-idle", "cloud-gate-connecting", "cloud-gate-success", "cloud-gate-error");
   gate.classList.add(`cloud-gate-${stateName}`);
-  $("#saveCloudButton").disabled = Boolean(locked) && (stateName !== "error" || syncConflictActive);
+  $("#saveCloudButton").disabled = syncConflictActive || (Boolean(locked) && stateName !== "error");
   $("#exportDataButton").disabled = Boolean(locked) && stateName !== "error";
   $("#importDataInput").disabled = Boolean(locked);
   $("#importDataInput").closest(".file-button")?.classList.toggle("unavailable", Boolean(locked));

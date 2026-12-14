@@ -2712,3 +2712,26 @@ html.android-app .view[data-view="realtime-quotes"] { padding: 0 0 calc(var(--an
 
 .tranche-card-head { flex-wrap: wrap; }
 .tranche-card-head .tranche-bid-reference strong { font-size: 13px; }
+
+.sync-conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  border: 1px solid #e6c88a;
+  border-radius: 14px;
+  background: #fffaf0;
+  color: #3a2b14;
+  box-shadow: 0 6px 20px #3a2b1410;
+}
+.sync-conflict-banner[hidden] { display: none; }
+.sync-conflict-banner strong { font-size: 14px; font-weight: 600; line-height: 1.5; }
+.sync-conflict-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .sync-conflict-banner { align-items: stretch; flex-direction: column; padding: 14px; }
+  .sync-conflict-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .sync-conflict-actions .button { justify-content: center; width: 100%; }
+}

@@ -360,6 +360,7 @@ test("preserves a stale writer as a conflict snapshot instead of overwriting cur
   assert.equal(second.status, 409);
   assert.equal(JSON.parse(DB.userStates.get("admin").data).issuers[0].legalName, "来源 A");
   assert.equal(conflict.revision, 1);
+  assert.equal(conflict.remoteClientLabel, "设备 A");
   assert.equal(conflict.conflictSnapshot.status, "conflict");
   assert.equal(conflict.conflictSnapshot.clientLabel, "设备 B");
 
@@ -394,6 +395,40 @@ test("preserves a stale writer as a conflict snapshot instead of overwriting cur
   assert.equal(reverted.snapshot.restoredFromSnapshotId, conflict.conflictSnapshot.id);
   assert.equal(JSON.parse(DB.userStates.get("admin").data).issuers[0].legalName, "来源 B");
   assert.equal([...DB.snapshots.values()].some((snapshot) => snapshot.revision === 1), true);
+});
+
+test("same-client retries after lost responses auto-recover without 409, while mixed-client chains still conflict", async () => {
+  const DB = createMockDb();
+  const putAs = (clientId, clientLabel, expectedRevision, legalName) => onRequestPut({
+    env: { DB },
+    request: new Request("http://127.0.0.1:8788/api/state", {
+      method: "PUT",
+      body: JSON.stringify({
+        expectedRevision,
+        meta: { source: "autosave", clientId, clientLabel },
+        data: { version: 5, issuers: [{ id: "same", legalName }] },
+      }),
+    }),
+  });
+
+  // Client A writes rev 1 and rev 2, then simulates lost responses by retrying with expectedRevision: 0.
+  assert.equal((await putAs("client-a", "Windows 浏览器", 0, "第 1 次保存")).status, 200);
+  assert.equal((await putAs("client-a", "Windows 浏览器", 1, "第 2 次保存")).status, 200);
+  const recoveredRes = await putAs("client-a", "Windows 浏览器", 0, "断网重连后第 3 次保存");
+  const recovered = await recoveredRes.json();
+  assert.equal(recoveredRes.status, 200);
+  assert.equal(recovered.revision, 3);
+  assert.equal(recovered.autoRecovered, true);
+  assert.equal(JSON.parse(DB.userStates.get("admin").data).issuers[0].legalName, "断网重连后第 3 次保存");
+
+  // Client B saves rev 4. Now Client A retrying from rev 3 (or rev 2) must NOT auto-overwrite Client B!
+  assert.equal((await putAs("client-b", "Mac 浏览器", 3, "Mac 新保存")).status, 200);
+  const blockedRes = await putAs("client-a", "Windows 浏览器", 2, "旧标签页修改");
+  const blocked = await blockedRes.json();
+  assert.equal(blockedRes.status, 409);
+  assert.equal(blocked.revision, 4);
+  assert.equal(blocked.remoteClientLabel, "Mac 浏览器");
+  assert.equal(JSON.parse(DB.userStates.get("admin").data).issuers[0].legalName, "Mac 新保存");
 });
 
 test("requires a base revision and rejects state bodies beyond the bounded sync limit", async () => {

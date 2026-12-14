@@ -90,21 +90,30 @@ export async function saveStateVersion(db, userId, options = {}) {
     };
   }
 
+  let effectiveExpectedRevision = expectedRevision;
+  let autoRecovered = false;
   if (!Number.isInteger(expectedRevision) || expectedRevision !== current.revision) {
-    const snapshot = options.preserveConflict === false
-      ? null
-      : await saveConflictSnapshot(db, userId, {
-        data,
-        baseRevision: Number.isInteger(expectedRevision) ? expectedRevision : null,
-        currentData: current.data,
-        meta,
-      });
-    return {
-      status: "conflict",
-      revision: current.revision,
-      updatedAt: current.updatedAt,
-      snapshot,
-    };
+    const chain = await inspectRecentAcceptedChain(db, userId, expectedRevision, current.revision, meta.clientId);
+    if (chain.sameClientRebase) {
+      effectiveExpectedRevision = current.revision;
+      autoRecovered = true;
+    } else {
+      const snapshot = options.preserveConflict === false
+        ? null
+        : await saveConflictSnapshot(db, userId, {
+          data,
+          baseRevision: Number.isInteger(expectedRevision) ? expectedRevision : null,
+          currentData: current.data,
+          meta,
+        });
+      return {
+        status: "conflict",
+        revision: current.revision,
+        updatedAt: current.updatedAt,
+        remoteClientLabel: chain.remoteClientLabel,
+        snapshot,
+      };
+    }
   }
 
   const updatedAt = new Date().toISOString();
@@ -120,7 +129,7 @@ export async function saveStateVersion(db, userId, options = {}) {
   const restoredFromSnapshotId = cleanId(options.restoredFromSnapshotId);
   const byteSize = assertStateCapacity(serialized, [
     [userId, stored, updatedAt, revision],
-    [snapshotId, userId, revision, expectedRevision, stored, updatedAt, "accepted",
+    [snapshotId, userId, revision, effectiveExpectedRevision, stored, updatedAt, "accepted",
       meta.source, meta.clientId, meta.clientLabel, restoredFromSnapshotId, summaryJson, 0],
     ...(options.mirrorLegacy ? [[1, stored, updatedAt]] : []),
     ...storage.chunks.map((chunk, index) => [storage.chunkId, index, chunk]),
@@ -132,7 +141,7 @@ export async function saveStateVersion(db, userId, options = {}) {
       UPDATE user_app_state
       SET data = ?1, updated_at = ?2, revision = ?3
       WHERE user_id = ?4 AND revision = ?5
-    `).bind(stored, updatedAt, revision, userId, expectedRevision),
+    `).bind(stored, updatedAt, revision, userId, effectiveExpectedRevision),
     ...chunks,
     db.prepare(`
       INSERT INTO user_app_state_snapshots (
@@ -149,7 +158,7 @@ export async function saveStateVersion(db, userId, options = {}) {
       snapshotId,
       userId,
       revision,
-      expectedRevision,
+      effectiveExpectedRevision,
       stored,
       updatedAt,
       meta.source,
@@ -180,6 +189,7 @@ export async function saveStateVersion(db, userId, options = {}) {
   if (stateChanges !== 1 || snapshotChanges !== 1 || legacyChanges !== 1
     || results.slice(1, chunks.length + 1).some(result => resultChanges(result) !== 1)) {
     const latest = await readUserAppState(db, userId);
+    const latestChain = await inspectRecentAcceptedChain(db, userId, effectiveExpectedRevision, latest.revision, meta.clientId);
     const snapshot = options.preserveConflict === false
       ? null
       : await saveConflictSnapshot(db, userId, {
@@ -192,6 +202,7 @@ export async function saveStateVersion(db, userId, options = {}) {
       status: "conflict",
       revision: latest.revision,
       updatedAt: latest.updatedAt,
+      remoteClientLabel: latestChain.remoteClientLabel,
       snapshot,
     };
   }
@@ -199,13 +210,14 @@ export async function saveStateVersion(db, userId, options = {}) {
   await pruneStateSnapshots(db, userId);
   return {
     status: "accepted",
+    autoRecovered,
     data: nextData,
     revision,
     updatedAt,
     snapshot: {
       id: snapshotId,
       revision,
-      baseRevision: expectedRevision,
+      baseRevision: effectiveExpectedRevision,
       savedAt: updatedAt,
       status: "accepted",
       saveReason: meta.source,
@@ -214,6 +226,39 @@ export async function saveStateVersion(db, userId, options = {}) {
       restoredFromSnapshotId: restoredFromSnapshotId || null,
       summary,
     },
+  };
+}
+
+async function inspectRecentAcceptedChain(db, userId, expectedRevision, currentRevision, clientId) {
+  const snapshots = await listStateSnapshots(db, userId);
+  const acceptedByRevision = new Map();
+  for (const snap of snapshots) {
+    if (snap.status === "accepted" && Number.isInteger(snap.revision) && !acceptedByRevision.has(snap.revision)) {
+      acceptedByRevision.set(snap.revision, snap);
+    }
+  }
+  const latestAccepted = acceptedByRevision.get(currentRevision) || null;
+  const normalizedClientId = typeof clientId === "string" ? clientId.trim() : "";
+  let sameClientRebase = false;
+  if (
+    normalizedClientId
+    && Number.isInteger(expectedRevision)
+    && expectedRevision >= 0
+    && expectedRevision < currentRevision
+    && currentRevision - expectedRevision <= SNAPSHOT_RETENTION
+  ) {
+    sameClientRebase = true;
+    for (let rev = expectedRevision + 1; rev <= currentRevision; rev += 1) {
+      const snap = acceptedByRevision.get(rev);
+      if (!snap || snap.clientId !== normalizedClientId) {
+        sameClientRebase = false;
+        break;
+      }
+    }
+  }
+  return {
+    sameClientRebase,
+    remoteClientLabel: latestAccepted?.clientLabel || "",
   };
 }
 
