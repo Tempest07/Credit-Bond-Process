@@ -239,7 +239,7 @@ function expectedTenorAdjustmentBp(basis, original, target, evidence) {
   }
   if (basis.method === 'bondSlope' && basis.securityIds.length === 2 && new Set(basis.securityIds).size === 2 && basis.securityIds.includes(original.securityId)) {
     const pair = basis.securityIds.map(id => evidence.candidates.find(b => b.securityId === id));
-    const keys = ['bondClass','market','exchangeTech','perpetual','subordinated','structured','exercisable'];
+    const keys = ['market','exchangeTech','perpetual','subordinated','structured','exercisable'];
     const matches = b => b && b.offeringType === original.offeringType && b.valuationDate === original.valuationDate && b.yieldBasis === original.yieldBasis && keys.every(k => b.profile?.[k] === original.profile?.[k]);
     if (pair.every(matches) && Math.abs(pair[1].years - pair[0].years) > 1e-8) {
       return (pair[1].rate - pair[0].rate) / (pair[1].years - pair[0].years) * (target.years - original.years) * 100;
@@ -434,7 +434,7 @@ export function buildCalculationEvidence(evidence) {
       const from = curveNodeRate(curve, original.valuationDate, original.years);
       const to = curveNodeRate(curve, original.valuationDate, target.years);
       if (Number.isFinite(from) && Number.isFinite(to)) options.push({ method: 'curve', securityIds: [], bp: (to - from) * 100 });
-      const keys = ['bondClass','market','exchangeTech','perpetual','subordinated','structured','exercisable'];
+      const keys = ['market','exchangeTech','perpetual','subordinated','structured','exercisable'];
       const peers = evidence.candidates.filter(b => b.securityId !== original.securityId && Math.abs(b.years - original.years) >= MIN_BOND_SLOPE_SPAN_YEARS && b.offeringType === original.offeringType && b.valuationDate === original.valuationDate && b.yieldBasis === original.yieldBasis && keys.every(k => b.profile?.[k] === original.profile?.[k]));
       const chosenPeers = [];
       const seenPeers = new Set();

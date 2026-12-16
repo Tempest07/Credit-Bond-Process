@@ -39,7 +39,7 @@ const IMPLIED_RATING_PATH = "/dm-quant-func-service/api/v1/bond/analysis/implied
 const CFETS_TRADE_PATH = "/dm-quant-func-service/api/v1/bond/market-data/cfets-trade";
 const MAX_MARKET_DATA_SECURITIES = 60;
 const MARKET_DATA_BATCH_SIZE = VALUATION_BATCH_SIZE;
-const MAX_CURVE_TERMS = 15;
+const MAX_CURVE_TERMS = 20;
 const DURATION_SLOPE_BP_PER_YEAR = 5;
 const PRIMARY_DURATION_CLUSTER_MIN_ITEMS = 2;
 const MAX_DISPLAY_COMPARABLES = 5;
@@ -49,7 +49,7 @@ const MIN_LOCAL_SLOPE_BP_PER_YEAR = -10;
 const MAX_LOCAL_SLOPE_BP_PER_YEAR = 30;
 const OUTLIER_MIN_DISTANCE = 0.08;
 const CURVE_RESIDUAL_OUTLIER_MIN_DISTANCE = 0.05;
-const STANDARD_CURVE_TERMS = [0.25, 0.5, 0.75, 1, 2, 3, 4, 5, 7, 10, 15, 20, 30];
+const STANDARD_CURVE_TERMS = [0, 0.08, 0.17, 0.25, 0.5, 0.75, 1, 2, 3, 4, 5, 7, 10, 15, 20, 30];
 const CHINABOND_CURVE_SOURCE = "18";
 const CURVE_TYPE_YTM = "1";
 const SUPPORTED_CHINABOND_MTN_CURVE_RATINGS = new Set(["AAA+", "AAA", "AAA-", "AA+", "AA", "AA(2)", "AA-", "A+", "A", "A-"]);
@@ -1003,11 +1003,11 @@ function normalizeCurveTerms(terms = []) {
   const result = [];
   for (const term of terms) {
     const value = Number(term);
-    if (!Number.isFinite(value) || value <= 0) continue;
+    if (!Number.isFinite(value) || value < 0) continue;
     const exact = STANDARD_CURVE_TERMS.find((candidate) => Math.abs(candidate - value) < 0.0001);
     const lower = [...STANDARD_CURVE_TERMS].reverse().find((candidate) => candidate < value);
     const upper = STANDARD_CURVE_TERMS.find((candidate) => candidate > value);
-    for (const curveTerm of exact ? [exact] : [lower, upper]) {
+    for (const curveTerm of Number.isFinite(exact) ? [exact] : [lower, upper]) {
       if (!Number.isFinite(curveTerm)) continue;
       const key = curveTermKey(curveTerm);
       if (seen.has(key)) continue;
@@ -1597,8 +1597,10 @@ function profilesAreComparable(target, candidate) {
 }
 
 function bondClassesCrossMarketComparable(targetClass, candidateClass) {
-  const publicOrdinary = new Set(["MTN", "公司债", "企业债"]);
-  return publicOrdinary.has(targetClass) && publicOrdinary.has(candidateClass);
+  const publicOrdinary = new Set(["SCP", "CP", "MTN", "公司债", "企业债"]);
+  if (publicOrdinary.has(targetClass) && publicOrdinary.has(candidateClass)) return true;
+  const privateOrdinary = new Set(["PPN", "公司债"]);
+  return privateOrdinary.has(targetClass) && privateOrdinary.has(candidateClass);
 }
 
 function bondClassFromText(text = "") {
@@ -1656,7 +1658,7 @@ function normalizeOffering(value = "") {
   if (!text) return "";
   if (/公私/.test(text)) return "mixed";
   if (/非公开|私募|定向|PPN/.test(text)) return "private";
-  if (/公开|公募|SCP|短期融资券|CP|MTN|中期票据|公司债券/.test(text)) return "public";
+  if (/公开|公募|SCP|短期融资券|CP|MTN|中期票据|公司债券|企业债/.test(text)) return "public";
   return "";
 }
 
@@ -1721,6 +1723,8 @@ export const __test__ = {
   normalizeCurveTerms,
   previousChinaBusinessDate,
   pickDmValuationRate,
+  profilesAreComparable,
+  inferOfferingType,
   selectPrimaryDurationCluster,
   targetDurationParts,
 };

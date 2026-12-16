@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateValuationOutput, buildCalculationEvidence, hydrateValuationOutput } from '../valuation-model.js';
+import { __test__ as dmValuationTest } from '../functions/api/dm/valuation.js';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { valuationSample } from '../tools/valuation-sample.mjs';
@@ -295,4 +296,48 @@ test('observedPair forbids self-referential cancellation and >0.5Y cross-tenor p
     }],
   }, shortOnly);
   assert.equal(validateValuationOutput(shortOnlyOut, shortOnly).ok, true);
+});
+
+test('SCP/CP targets compare across ordinary public MTN/enterprise/corporate bonds, private PPN compares with private corporate bonds, and short-end <0.25Y curve terms interpolate cleanly', () => {
+  const scp = dmValuationTest.comparableProfile({ shortName: '26粤海SCP004', venue: '银行间', offeringType: '公募', durationText: '180D' });
+  const mtn = dmValuationTest.comparableProfile({ secShortName: '24粤海MTN002', securityId: '102484525.IB', bondTypeDesc: '中期票据', remainingTenor: '310D' });
+  const corp = dmValuationTest.comparableProfile({ secShortName: '17粤海01', securityId: '127559.SH', bondTypeDesc: '公司债', remainingTenor: '234D' });
+  const ent = dmValuationTest.comparableProfile({ secShortName: '17粤海专项债01', securityId: '1780207.IB', bondTypeDesc: '企业债', remainingTenor: '234D' });
+  const perp = dmValuationTest.comparableProfile({ secShortName: '25粤海MTN009', securityId: '102500099.IB', bondTypeDesc: '中期票据', remainingTenor: '2+NY' });
+  const opt = dmValuationTest.comparableProfile({ secShortName: '24粤海MTN001', securityId: '102482089.IB', bondTypeDesc: '中期票据', remainingTenor: '2.45Y+5Y' });
+  const ppn = dmValuationTest.comparableProfile({ shortName: '26测试PPN001', venue: '银行间', offeringType: '私募', durationText: '3Y' });
+  const privCorp = dmValuationTest.comparableProfile({ secShortName: '25测试01', securityId: '250001.SH', bondTypeDesc: '私募公司债', remainingTenor: '2.5Y' });
+
+  assert.equal(dmValuationTest.profilesAreComparable(scp, mtn), true);
+  assert.equal(dmValuationTest.profilesAreComparable(scp, corp), true);
+  assert.equal(dmValuationTest.profilesAreComparable(scp, ent), true);
+  assert.equal(dmValuationTest.profilesAreComparable(scp, perp), false);
+  assert.equal(dmValuationTest.profilesAreComparable(scp, opt), false);
+  assert.equal(dmValuationTest.profilesAreComparable(scp, ppn), false);
+  assert.equal(dmValuationTest.profilesAreComparable(ppn, privCorp), true);
+  assert.equal(dmValuationTest.profilesAreComparable(ppn, mtn), false);
+  assert.equal(dmValuationTest.inferOfferingType({ secShortName: '17粤海专项债01', bondTypeDesc: '一般企业债' }), 'public');
+  assert.equal(dmValuationTest.inferOfferingType({ secShortName: '25测试非公开企业债01', bondTypeDesc: '非公开企业债' }), 'private');
+
+  // Short-end <0.25Y curve terms (0Y, 1M, 2M) bracket 9D (0.0246Y) cleanly while keeping 155D on [0.25, 0.5]
+  assert.deepEqual(dmValuationTest.normalizeCurveTerms([0, 0.08, 0.25]), ['0', '0.08', '0.25']);
+  assert.deepEqual(dmValuationTest.normalizeCurveTerms([0.0246, 0.493]), ['0', '0.08', '0.25', '0.5']);
+  assert.deepEqual(dmValuationTest.normalizeCurveTerms([155 / 365]), ['0.25', '0.5']);
+
+  // bondSlope allows same-market ordinary SCP + MTN pairing while blocking cross-market / exchangeTech mixing
+  const e = valuationSample();
+  e.curve = null;
+  e.target.offeringType = 'public';
+  e.target.profile = { bondClass: 'SCP', market: 'interbank', exchangeTech: false, perpetual: false, subordinated: false, structured: false, exercisable: false };
+  e.targets = [{ years: 0.4932, durationText: '180D', hasExercise: false, profile: { ...e.target.profile }, candidateSecurityIds: ['SCP1', 'MTN1', 'EX1'] }];
+  const base = { ...e.candidates[0], offeringType: 'public', valuationDate: '2026-12-15', yieldBasis: '到期收益率' };
+  e.candidates = [
+    { ...base, securityId: 'SCP1', shortName: '26粤海SCP003', years: 0.0247, rate: 1.4, profile: { ...e.target.profile, bondClass: 'SCP' } },
+    { ...base, securityId: 'MTN1', shortName: '24粤海MTN002', years: 0.8493, rate: 1.4458, profile: { ...e.target.profile, bondClass: 'MTN' } },
+    { ...base, securityId: 'EX1', shortName: '17粤海01', years: 0.6411, rate: 1.44, profile: { ...e.target.profile, bondClass: '公司债', market: 'exchange' } },
+  ];
+  const aids = buildCalculationEvidence(e);
+  const scpAid = aids.find(a => a.securityId === 'SCP1');
+  assert.equal(scpAid.options.some(o => o.method === 'bondSlope' && o.securityIds.includes('MTN1')), true);
+  assert.equal(scpAid.options.some(o => o.method === 'bondSlope' && o.securityIds.includes('EX1')), false);
 });
