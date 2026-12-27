@@ -1,12 +1,15 @@
-import { apiHeaders, json, requireUser } from "../_auth.js";
+import { apiHeaders, json } from "../_auth.js";
+import { requireTradeLedgerAccess } from "../_trade-ledger.js";
 import { isSameOriginMutation } from "../_same-origin.js";
 
 const DEFAULT_MAILER_URL = "https://credit-bond-mailer.weiqian-yu.workers.dev";
 
 export async function onRequestPost(context) {
-  const auth = await requireUser(context);
+  const auth = await requireTradeLedgerAccess(context, { allowSyncToken: true });
   if (auth.response) return auth.response;
-  if (!isSameOriginMutation(context.request)) return json({ ok: false, error: "不允许跨站发送邮件。" }, 403);
+  if (auth.via !== "sync_token" && !isSameOriginMutation(context.request)) {
+    return json({ ok: false, error: "不允许跨站发送邮件。" }, 403);
+  }
 
   const password = String(context.env.MAILER_APP_PASSWORD || context.env.ADMIN_PASSWORD || context.env.APP_PASSWORD || "").trim();
   if (!password) return json({ ok: false, error: "Mailer Secret APP_PASSWORD 尚未配置" }, 503);
@@ -14,15 +17,17 @@ export async function onRequestPost(context) {
   const source = new URL(context.request.url);
   const mailerUrl = String(context.env.MAILER_URL || DEFAULT_MAILER_URL).replace(/\/+$/, "");
   const target = new URL(`${mailerUrl}/send-secondary-ledger`);
-  const date = source.searchParams.get("date");
-  if (date) target.searchParams.set("date", date);
+  for (const key of ["date", "mode", "force"]) {
+    const val = source.searchParams.get(key);
+    if (val) target.searchParams.set(key, val);
+  }
 
   try {
     const upstream = await fetch(target.toString(), {
       method: "POST",
       headers: { Authorization: `Bearer ${password}`, "Cache-Control": "no-cache" },
       redirect: "manual",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(20000),
     });
     if (upstream.redirected || (upstream.status >= 300 && upstream.status < 400)) {
       await upstream.body?.cancel?.().catch(() => {});

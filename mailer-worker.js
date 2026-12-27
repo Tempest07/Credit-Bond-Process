@@ -9,7 +9,43 @@ const RESEND_ENDPOINT = "https://api.resend.com/emails";
 const DEFAULT_TIME_ZONE = "Asia/Shanghai";
 const REPORT_KIND = "today-bid-opinions";
 const SECONDARY_LEDGER_REPORT_KIND = "secondary-trade-ledger";
+const SECONDARY_LEDGER_TEST_KIND = "secondary-trade-ledger-test";
+const SECONDARY_LEDGER_ALERT_KIND = "secondary-trade-ledger-alert";
+const SECONDARY_LEDGER_CRON = "15 9 * * 1-5";
+const DEFAULT_SECONDARY_PROD_TO = "yuweiqian@cib.com.cn, chenxuzhang@cib.com.cn";
+const DEFAULT_SECONDARY_TEST_TO = "weiqian.yu@outlook.com";
+const DEFAULT_TRADER_NAME = "俞维谦";
 const BID_PENDING_STATUSES = new Set(["未投标", "待投标"]);
+export const EMAIL_TEMPLATE_COLUMNS = [
+  "债券代码",
+  "债券简称",
+  "债券类型",
+  "净价",
+  "收益率",
+  "估值收益率",
+  "交易方向",
+  "交易金额",
+  "交易对手",
+  "清算速度",
+  "结算方式",
+  "类别",
+  "交易日",
+  "结算日",
+  "备注",
+  "交易员",
+];
+const PORTFOLIO_CATEGORY_MAP = {
+  SDR: "可售类",
+  CL1: "可售类",
+  A01: "可售类",
+  TX: "可售类",
+  TDLD: "可售类",
+  XTTZ: "可售类",
+  ABS: "可售类",
+  THR: "应收类",
+  I9: "交易类",
+};
+const FORMULA_ERROR_RE = /^(?:#N\/A|#VALUE!|#REF!|#DIV\/0!|#NAME\?|#NUM!|Err:|Wind|正在读取|Loading)/i;
 
 export default {
   async fetch(request, env) {
@@ -21,10 +57,24 @@ export default {
   },
 
   async scheduled(event, env, context) {
+    const now = new Date(event.scheduledTime || Date.now());
+    const cron = String(event?.cron || "").trim();
+    if (cron === SECONDARY_LEDGER_CRON) {
+      context.waitUntil(
+        sendSecondaryLedgerReport(env, {
+          source: "scheduled",
+          mode: "prod",
+          now,
+        }).catch((error) => {
+          console.error("Scheduled secondary ledger mail failed", error);
+        }),
+      );
+      return;
+    }
     context.waitUntil(
       sendTodayReport(env, {
         source: "scheduled",
-        now: new Date(event.scheduledTime || Date.now()),
+        now,
       }).catch((error) => {
         console.error("Scheduled mail failed", error);
       }),
@@ -70,18 +120,24 @@ export async function handleRequest(request, env) {
   if (url.pathname === "/preview-secondary-ledger" && request.method === "GET") {
     const report = await buildSecondaryLedgerReportFromDb(env, {
       date: url.searchParams.get("date") || "",
+      mode: url.searchParams.get("mode") || "prod",
       now: new Date(),
     });
     return jsonResponse(report, 200, request);
   }
 
   if (url.pathname === "/send-secondary-ledger" && request.method === "POST") {
+    const mode = url.searchParams.get("mode") === "test" ? "test" : "prod";
+    const force = stringFlag(url.searchParams.get("force"));
     const result = await sendSecondaryLedgerReport(env, {
       source: "manual",
+      mode,
+      force,
       date: url.searchParams.get("date") || "",
       now: new Date(),
     });
-    return jsonResponse(result, result.status === "sent" ? 200 : 202, request);
+    const statusCode = result.status === "sent" ? 200 : (result.status === "blocked" ? 422 : 202);
+    return jsonResponse(result, statusCode, request);
   }
 
   return jsonResponse({ error: "Not Found" }, 404, request);
@@ -140,22 +196,84 @@ export async function buildReportFromDb(env, options = {}) {
 }
 
 export async function sendSecondaryLedgerReport(env, options = {}) {
-  validateMailEnv(env);
+  validateSecondaryMailEnv(env);
   await ensureMailLogSchema(env.DB);
 
-  const report = await buildSecondaryLedgerReportFromDb(env, options);
+  const mode = options.mode === "test" ? "test" : "prod";
+  const source = options.source || "manual";
+  const force = Boolean(options.force);
+  const prodTo = String(env.SECONDARY_MAIL_TO || DEFAULT_SECONDARY_PROD_TO).trim();
+  const testTo = String(env.SECONDARY_TEST_MAIL_TO || DEFAULT_SECONDARY_TEST_TO).trim();
+  const targetTo = mode === "test" ? testTo : prodTo;
+
+  const report = await buildSecondaryLedgerReportFromDb(env, { ...options, mode });
   const sendEmpty = stringFlag(env.MAIL_SEND_EMPTY);
   if (!report.rows.length && !sendEmpty) {
     return {
       status: "skipped",
       reason: "当日没有二级成交台账记录",
       date: report.date,
+      mode,
       rowCount: 0,
     };
   }
 
-  const sent = await sendWithResend(env, report);
-  const logId = `${SECONDARY_LEDGER_REPORT_KIND}:${report.date}:${crypto.randomUUID()}`;
+  // Same-day deduplication for scheduled prod sends (test sends never block prod)
+  if (source === "scheduled" && mode === "prod") {
+    const existing = await env.DB.prepare(`
+      SELECT id, sent_at FROM mail_log
+      WHERE id LIKE ?1
+      LIMIT 1
+    `).bind(`${SECONDARY_LEDGER_REPORT_KIND}:${report.date}:%`).first();
+    if (existing?.id) {
+      return {
+        status: "skipped",
+        reason: "当日交易明细已发送，跳过重复定时发送",
+        date: report.date,
+        mode,
+        rowCount: report.rows.length,
+        previousSentAt: existing.sent_at || "",
+      };
+    }
+  }
+
+  // Safety valve for missing / formula-error cells
+  const issues = report.validation?.issues || [];
+  if (issues.length > 0 && !force) {
+    if (source === "scheduled" && mode === "prod") {
+      const alertReport = buildSecondaryLedgerAlertMail(report.date, issues, report.rows.length);
+      const alertSent = await sendWithResend(env, alertReport, { toOverride: testTo });
+      const alertId = `${SECONDARY_LEDGER_ALERT_KIND}:${report.date}:${crypto.randomUUID()}`;
+      const alertAt = new Date().toISOString();
+      await env.DB.prepare(`
+        INSERT INTO mail_log (id, report_date, sent_at, subject, project_count, resend_id, source)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+      `).bind(alertId, report.date, alertAt, alertReport.subject, report.rows.length, alertSent.id || "", "scheduled_alert").run();
+      return {
+        status: "blocked_alert_sent",
+        reason: "存在缺失或公式错误项，已拦截正式发送并向测试邮箱发送提醒",
+        date: report.date,
+        mode,
+        rowCount: report.rows.length,
+        issues,
+        alertTo: testTo,
+        resendId: alertSent.id || "",
+        sentAt: alertAt,
+      };
+    }
+    return {
+      status: "blocked",
+      reason: "存在缺失或公式错误项，已拦截发送",
+      date: report.date,
+      mode,
+      rowCount: report.rows.length,
+      issues,
+    };
+  }
+
+  const sent = await sendWithResend(env, report, { toOverride: targetTo });
+  const kindPrefix = mode === "test" ? SECONDARY_LEDGER_TEST_KIND : SECONDARY_LEDGER_REPORT_KIND;
+  const logId = `${kindPrefix}:${report.date}:${crypto.randomUUID()}`;
   const sentAt = new Date().toISOString();
   await env.DB.prepare(`
     INSERT INTO mail_log (id, report_date, sent_at, subject, project_count, resend_id, source)
@@ -167,16 +285,19 @@ export async function sendSecondaryLedgerReport(env, options = {}) {
     report.subject,
     report.rows.length,
     sent.id || "",
-    options.source || "manual",
+    `${source}:${mode}`,
   ).run();
 
   return {
     status: "sent",
     date: report.date,
+    mode,
+    to: targetTo,
     subject: report.subject,
     rowCount: report.rows.length,
     tradeCount: report.tradeCount,
     protocolCount: report.protocolCount,
+    issues,
     resendId: sent.id || "",
     sentAt,
   };
@@ -188,6 +309,7 @@ export async function buildSecondaryLedgerReportFromDb(env, options = {}) {
   if (syncedRows.length) {
     return buildSecondaryLedgerMailFromRows(syncedRows, {
       date: targetDate,
+      mode: options.mode === "test" ? "test" : "prod",
       timeZone: env.TIME_ZONE || DEFAULT_TIME_ZONE,
       now: options.now || new Date(),
     });
@@ -244,18 +366,226 @@ async function loadSyncedTradeLedgerRows(db, date) {
   }
 }
 
+export function syncedRowToEmailTemplateRow(row = {}) {
+  const rec = row?.record || row || {};
+  const code = String(rec["债券代码"] || "").trim().toUpperCase();
+  const bondName = String(rec["债券简称"] || "").trim();
+  const bondType = String(rec["债券类型"] || "").trim();
+  const rawNet = String(rec["净价"] ?? "").trim();
+  const netNum = numberOrNull(rawNet);
+  const netPrice = rawNet && !FORMULA_ERROR_RE.test(rawNet) && netNum !== null
+    ? netNum.toFixed(4)
+    : rawNet;
+  const rawYield = String(rec["收益率(%)"] ?? rec["收益率"] ?? "").trim();
+  const rawValYield = String(rec["估值收益率"] ?? "").trim();
+  const valYield = rawValYield ? rawValYield : "-";
+  const direction = String(rec["我行方向"] || rec["交易方向"] || "").trim();
+  const faceVal = String(rec["面值（万元）"] ?? rec["交易金额"] ?? "").trim();
+  const rawCp = String(rec["交易对手"] || "").trim();
+  const isPrivate = bondType === "私募债";
+  const isSH = code.endsWith(".SH");
+  const isSZ = code.endsWith(".SZ");
+  const counterparty = (isPrivate || (!isSH && !isSZ))
+    ? rawCp
+    : (isSH ? "中证登上海" : "中证登深圳");
+  const speedRaw = String(rec["清算速度(0/1)"] ?? rec["清算速度"] ?? "0").trim();
+  const isT1 = speedRaw === "1" || speedRaw.toUpperCase() === "T+1";
+  const speedLabel = isT1 ? "T+1" : "T+0";
+  const settleMethod = String(rec["结算方式"] || "DVP").trim() || "DVP";
+  const portfolio = String(rec["组合"] || "").trim().toUpperCase();
+  const category = PORTFOLIO_CATEGORY_MAP[portfolio] || "";
+  const isoTradeDate = normalizeDate(String(rec["交易日"] || "").slice(0, 10).replace(/\//g, "-"));
+  const tradeDate = isoTradeDate ? isoTradeDate.replace(/-/g, "/") : String(rec["交易日"] || "").trim();
+  const settlementDate = isoTradeDate
+    ? formatSettlementDateSlash(isoTradeDate, isT1 ? 1 : 0)
+    : "";
+  const remark = direction === "买入" ? "二级买入" : (direction === "卖出" ? "低收益减持" : "");
+  return {
+    债券代码: code,
+    债券简称: bondName,
+    债券类型: bondType,
+    净价: netPrice,
+    收益率: rawYield,
+    估值收益率: valYield,
+    交易方向: direction,
+    交易金额: faceVal,
+    交易对手: counterparty,
+    清算速度: speedLabel,
+    结算方式: settleMethod,
+    类别: category,
+    交易日: tradeDate,
+    结算日: settlementDate,
+    备注: remark,
+    交易员: DEFAULT_TRADER_NAME,
+  };
+}
+
+export function validateEmailTemplateRows(templateRows = []) {
+  const issues = [];
+  templateRows.forEach((tr, index) => {
+    const rowNo = index + 1;
+    const code = String(tr["债券代码"] || "").trim();
+    const name = String(tr["债券简称"] || "").trim();
+    const pushIssue = (field, reason) => {
+      issues.push({ rowIndex: rowNo, bondCode: code, bondName: name, field, reason });
+    };
+
+    for (const col of EMAIL_TEMPLATE_COLUMNS) {
+      const val = String(tr[col] ?? "").trim();
+      if (val && FORMULA_ERROR_RE.test(val)) {
+        pushIssue(col, `公式/读取错误: ${val}`);
+      }
+    }
+
+    if (!code) pushIssue("债券代码", "为空");
+    if (!name) pushIssue("债券简称", "为空（可能 Wind 尚未刷新）");
+    if (!String(tr["债券类型"] || "").trim()) pushIssue("债券类型", "为空（可能 Wind 尚未刷新）");
+
+    const netStr = String(tr["净价"] || "").trim();
+    const netNum = numberOrNull(netStr);
+    if (!netStr) {
+      pushIssue("净价", "为空（可能 Wind 尚未刷新）");
+    } else if (!FORMULA_ERROR_RE.test(netStr) && (netNum === null || netNum < 50 || netNum > 150)) {
+      pushIssue("净价", `数值异常: ${netStr}`);
+    }
+
+    const dir = String(tr["交易方向"] || "").trim();
+    if (dir !== "买入" && dir !== "卖出") {
+      pushIssue("交易方向", dir ? `无效方向: ${dir}` : "为空");
+    }
+
+    const amtNum = numberOrNull(tr["交易金额"]);
+    if (amtNum === null || amtNum <= 0) {
+      pushIssue("交易金额", `数值异常: ${tr["交易金额"] || "空"}`);
+    }
+
+    const cp = String(tr["交易对手"] || "").trim();
+    if (!cp || cp === "0") {
+      pushIssue("交易对手", cp === "0" ? "值为 0（缺失）" : "为空");
+    }
+
+    if (!String(tr["类别"] || "").trim()) {
+      pushIssue("类别", "为空（组合未填写或未映射）");
+    }
+  });
+  return { ok: issues.length === 0, issues };
+}
+
+function formatSettlementDateSlash(isoDate, addBusinessDays) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!m) return "";
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  let left = addBusinessDays;
+  while (left > 0) {
+    dt.setUTCDate(dt.getUTCDate() + 1);
+    const day = dt.getUTCDay();
+    if (day !== 0 && day !== 6) left -= 1;
+  }
+  const y = dt.getUTCFullYear();
+  const mo = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(dt.getUTCDate()).padStart(2, "0");
+  return `${y}/${mo}/${d}`;
+}
+
 export function buildSecondaryLedgerMailFromRows(rows = [], options = {}) {
   const date = normalizeDate(options.date) || localDate(options.now || new Date(), options.timeZone || DEFAULT_TIME_ZONE);
-  const subject = `二级成交台账${formatSubjectDate(date)}`;
+  const mode = options.mode === "test" ? "test" : "prod";
+  const templateRows = rows.map(syncedRowToEmailTemplateRow);
+  const validation = validateEmailTemplateRows(templateRows);
+  const subject = `${mode === "test" ? "[测试] " : ""}交易明细${formatSubjectDate(date)}`;
   return {
     date,
+    mode,
     subject,
     rowCount: rows.length,
     tradeCount: rows.length,
     protocolCount: 0,
     rows,
-    text: buildSecondaryLedgerText(rows, date),
-    html: buildSecondaryLedgerHtml(rows, date),
+    templateRows,
+    validation,
+    text: buildEmailTemplateText(templateRows, date, subject),
+    html: buildEmailTemplateHtml(templateRows, date, subject, validation),
+  };
+}
+
+function buildEmailTemplateText(templateRows, date, subject) {
+  if (!templateRows.length) return `${date} 暂无交易明细。`;
+  const lines = [
+    subject,
+    EMAIL_TEMPLATE_COLUMNS.join("\t"),
+    ...templateRows.map((tr) => EMAIL_TEMPLATE_COLUMNS.map((c) => String(tr[c] ?? "")).join("\t")),
+  ];
+  return lines.join("\n");
+}
+
+function buildEmailTemplateHtml(templateRows, date, subject, validation) {
+  const warnBanner = validation && !validation.ok
+    ? `<div style="margin:0 0 14px;padding:10px 12px;border:1px solid #fecaca;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12px;">
+        <strong>⚠ 安全阀提示：</strong>检测到 ${validation.issues.length} 处缺失或公式错误（此邮件为强制发送或测试预览）。
+      </div>`
+    : "";
+  const body = templateRows.length
+    ? `<table>
+        <thead>
+          <tr>${EMAIL_TEMPLATE_COLUMNS.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr>
+        </thead>
+        <tbody>
+          ${templateRows.map((tr) => `
+            <tr>${EMAIL_TEMPLATE_COLUMNS.map((c) => `<td>${escapeHtml(String(tr[c] ?? ""))}</td>`).join("")}</tr>
+          `).join("")}
+        </tbody>
+      </table>`
+    : "<p>当日暂无交易明细。</p>";
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { margin: 0; padding: 18px; color: #17211f; background: #f3f6f4; font-family: "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5; }
+    main { max-width: 1280px; margin: 0 auto; padding: 20px; border: 1px solid #dbe4df; border-radius: 12px; background: #fff; }
+    h1 { margin: 0 0 6px; font-size: 18px; color: #0f1716; }
+    .meta { margin: 0 0 14px; color: #5f6f6a; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+    th, td { padding: 6px 8px; border: 1px solid #d5e0da; text-align: left; }
+    th { color: #085d52; background: #edf6f4; font-weight: 700; }
+    tbody tr:nth-child(even) { background: #f8fbfa; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>${escapeHtml(subject)}</h1>
+    <p class="meta">交易日期：${escapeHtml(date)} · 共 ${templateRows.length} 笔</p>
+    ${warnBanner}
+    ${body}
+  </main>
+</body>
+</html>`;
+}
+
+function buildSecondaryLedgerAlertMail(date, issues, rowCount) {
+  const subject = `【拦截提醒】交易明细${formatSubjectDate(date)} 存在缺失/错误项未自动发送`;
+  const lines = [
+    `交易日期 ${date} 共 ${rowCount} 笔成交，检测到 ${issues.length} 处缺失或公式错误，已拦截自动发往正式收件人。`,
+    "",
+    ...issues.map((it) => `- 第 ${it.rowIndex} 行 [${it.bondCode} ${it.bondName}] ${it.field}：${it.reason}`),
+    "",
+    "请在本机 QTrade 助手 / Excel 台账中修正并重新同步后，手动点击「发正式交易明细」发出。",
+  ];
+  const htmlItems = issues.map(
+    (it) => `<li><strong>第 ${it.rowIndex} 行</strong> [${escapeHtml(it.bondCode)} ${escapeHtml(it.bondName)}] <code>${escapeHtml(it.field)}</code>：${escapeHtml(it.reason)}</li>`,
+  ).join("");
+  return {
+    date,
+    subject,
+    text: lines.join("\n"),
+    html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head>
+<body style="font-family:'Microsoft YaHei',sans-serif;padding:20px;color:#1f2937;">
+  <h2 style="color:#b91c1c;margin:0 0 8px;">${escapeHtml(subject)}</h2>
+  <p>交易日期 <strong>${escapeHtml(date)}</strong> 共 ${rowCount} 笔成交，检测到 <strong>${issues.length}</strong> 处问题，<strong>未向正式收件人发送</strong>：</p>
+  <ul style="line-height:1.8;">${htmlItems}</ul>
+  <p style="color:#4b5563;font-size:13px;">请在本机 QTrade 助手 / Excel 台账修正并同步云端后，手动点击「发正式交易明细」重新发送。</p>
+</body></html>`,
   };
 }
 
@@ -479,10 +809,11 @@ async function loadState(db) {
   return (await loadStateWithMeta(db)).data;
 }
 
-async function sendWithResend(env, report) {
+async function sendWithResend(env, report, options = {}) {
   const timeoutMs = positiveInteger(env.RESEND_TIMEOUT_MS) || 15000;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const toValue = options.toOverride || env.MAIL_TO;
   let response;
 
   try {
@@ -494,9 +825,9 @@ async function sendWithResend(env, report) {
       },
       body: JSON.stringify({
         from: env.MAIL_FROM,
-        to: splitEmails(env.MAIL_TO),
-        cc: splitEmails(env.MAIL_CC),
-        bcc: splitEmails(env.MAIL_BCC),
+        to: splitEmails(toValue),
+        cc: options.toOverride ? undefined : splitEmails(env.MAIL_CC),
+        bcc: options.toOverride ? undefined : splitEmails(env.MAIL_BCC),
         reply_to: env.MAIL_REPLY_TO || undefined,
         subject: report.subject,
         text: report.text,
@@ -539,6 +870,11 @@ function validateMailEnv(env) {
   if (!env.RESEND_API_KEY) throw new Error("Secret RESEND_API_KEY 尚未配置");
   if (!env.MAIL_FROM) throw new Error("Variable MAIL_FROM 尚未配置");
   if (!env.MAIL_TO) throw new Error("Variable MAIL_TO 尚未配置");
+}
+
+function validateSecondaryMailEnv(env) {
+  if (!env.RESEND_API_KEY) throw new Error("Secret RESEND_API_KEY 尚未配置");
+  if (!env.MAIL_FROM) throw new Error("Variable MAIL_FROM 尚未配置");
 }
 
 async function authorize(request, env) {

@@ -3,12 +3,16 @@ main = "mailer-worker.js"
 compatibility_date = "2026-06-11"
 
 [triggers]
-crons = ["30 0 * * 1-5"]
+# 00:30 UTC = 08:30 Asia/Shanghai (today bid opinions)
+# 09:15 UTC = 17:15 Asia/Shanghai (daily secondary trade detail email)
+crons = ["30 0 * * 1-5", "15 9 * * 1-5"]
 
 [vars]
 TIME_ZONE = "Asia/Shanghai"
 MAIL_FROM = "流程意见提示 <notify@example.com>"
 MAIL_TO = "your-email@example.com"
+SECONDARY_MAIL_TO = "yuweiqian@cib.com.cn, chenxuzhang@cib.com.cn"
+SECONDARY_TEST_MAIL_TO = "weiqian.yu@outlook.com"
 MAIL_SEND_EMPTY = "false"
 
 [[d1_databases]]

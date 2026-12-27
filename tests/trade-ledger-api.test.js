@@ -323,3 +323,252 @@ test("mailer-worker prefers synced trade_ledger_rows and falls back when empty",
   assert.equal(report.rows[0].record["净价"], "99.5447");
   assert.match(report.html, /26豫投资MTN002/);
 });
+
+import {
+  EMAIL_TEMPLATE_COLUMNS,
+  default as mailerWorkerDefault,
+  sendSecondaryLedgerReport,
+  syncedRowToEmailTemplateRow,
+  validateEmailTemplateRows,
+} from "../mailer-worker.js";
+import { onRequestPost as onSecondaryMailProxyPost } from "../functions/api/mail/secondary-ledger.js";
+
+function createMailerTestDb(initialRows = []) {
+  const base = createInMemoryLedgerDb();
+  const mailLogs = [];
+  for (const r of initialRows) {
+    base.rows.set(`admin:${r.row_key}`, {
+      id: `admin:${r.row_key}`,
+      owner_user_id: "admin",
+      deleted: 0,
+      synced_at: "2026-12-24T09:00:00Z",
+      updated_at: "2026-12-24T09:00:00Z",
+      ...r,
+    });
+  }
+  const origPrepare = base.prepare.bind(base);
+  base.mailLogs = mailLogs;
+  base.prepare = (sql) => {
+    let args = [];
+    if (/INSERT INTO mail_log/i.test(sql)) {
+      const s = {
+        bind(...p) { args = p; return s; },
+        async run() {
+          mailLogs.push({ id: args[0], report_date: args[1], sent_at: args[2], subject: args[3], count: args[4], resend_id: args[5], source: args[6] });
+          return { meta: { changes: 1 } };
+        },
+      };
+      return s;
+    }
+    if (/SELECT id, sent_at FROM mail_log/i.test(sql)) {
+      const s = {
+        bind(...p) { args = p; return s; },
+        async first() {
+          const prefix = String(args[0] || "").replace(/%$/, "");
+          const hit = mailLogs.find((m) => m.id.startsWith(prefix));
+          return hit ? { id: hit.id, sent_at: hit.sent_at } : null;
+        },
+      };
+      return s;
+    }
+    return origPrepare(sql);
+  };
+  return base;
+}
+
+test("maps synced rows to exact 16-column 邮件模板 schema with exchange CSDC & T+1 rollover", () => {
+  assert.equal(EMAIL_TEMPLATE_COLUMNS.length, 16);
+
+  // .SH public -> 中证登上海, XTTZ -> 可售类, T+1 on Friday 2026-12-25 -> Monday 2026/12/28
+  const pubSh = syncedRowToEmailTemplateRow({
+    record: {
+      交易日: "2026-12-25",
+      债券代码: "246393.SH",
+      债券简称: "26泉城02",
+      债券类型: "一般公司债",
+      净价: "99.5447123",
+      "收益率(%)": "1.83",
+      估值收益率: "",
+      我行方向: "卖出",
+      "面值（万元）": "5000",
+      交易对手: "华创证券",
+      组合: "XTTZ",
+      "清算速度(0/1)": "1",
+      结算方式: "DVP",
+    },
+  });
+  assert.equal(pubSh["交易对手"], "中证登上海");
+  assert.equal(pubSh["净价"], "99.5447");
+  assert.equal(pubSh["估值收益率"], "-");
+  assert.equal(pubSh["类别"], "可售类");
+  assert.equal(pubSh["清算速度"], "T+1");
+  assert.equal(pubSh["结算日"], "2026/12/28");
+  assert.equal(pubSh["备注"], "低收益减持");
+  assert.equal(pubSh["交易员"], "俞维谦");
+
+  // .SZ public -> 中证登深圳, THR -> 应收类
+  const pubSz = syncedRowToEmailTemplateRow({
+    record: {
+      交易日: "2026-12-24",
+      债券代码: "148685.SZ",
+      债券简称: "24中航K2",
+      债券类型: "一般公司债",
+      净价: "100.1",
+      "收益率(%)": "2.1",
+      我行方向: "买入",
+      "面值（万元）": "1000",
+      交易对手: "国融证券",
+      组合: "THR",
+      "清算速度(0/1)": "0",
+    },
+  });
+  assert.equal(pubSz["交易对手"], "中证登深圳");
+  assert.equal(pubSz["类别"], "应收类");
+  assert.equal(pubSz["备注"], "二级买入");
+
+  // Private bond keeps L counterparty even on .SH, i9 -> 交易类
+  const privSh = syncedRowToEmailTemplateRow({
+    record: {
+      交易日: "2026-12-24",
+      债券代码: "284328.SH",
+      债券简称: "26私募01",
+      债券类型: "私募债",
+      净价: "100",
+      "收益率(%)": "2.0",
+      我行方向: "卖出",
+      "面值（万元）": "3000",
+      交易对手: "联储证券",
+      组合: "i9",
+      "清算速度(0/1)": "0",
+    },
+  });
+  assert.equal(privSh["交易对手"], "联储证券");
+  assert.equal(privSh["类别"], "交易类");
+
+  // Validation allows "-" valuation yield, flags #N/A / missing net price / 0 counterparty
+  assert.equal(validateEmailTemplateRows([pubSh, pubSz, privSh]).ok, true);
+  const bad = validateEmailTemplateRows([
+    { ...privSh, 净价: "", 估值收益率: "#N/A", 交易对手: "0", 类别: "" },
+  ]);
+  assert.equal(bad.ok, false);
+  const badFields = bad.issues.map((i) => i.field);
+  assert.ok(badFields.includes("净价"));
+  assert.ok(badFields.includes("估值收益率"));
+  assert.ok(badFields.includes("交易对手"));
+  assert.ok(badFields.includes("类别"));
+});
+
+test("safety valve blocks manual 422, alerts test inbox on 17:15 cron, test mail never blocks prod, cron dedups", async () => {
+  const originalFetch = globalThis.fetch;
+  const sentEmails = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("api.resend.com")) {
+      sentEmails.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ id: `resend-${sentEmails.length}` }), { status: 200 });
+    }
+    return originalFetch(url, init);
+  };
+
+  try {
+    // 1. Dirty row -> manual returns blocked (422), scheduled sends alert ONLY to outlook
+    const dirtyDb = createMailerTestDb([
+      {
+        row_key: "bad-1", excel_row_num: 1, trade_date: "2026-12-24", bond_code: "102684820.IB",
+        bond_name: "26豫投资MTN002", bond_type: "一般中期票据", net_price: "#N/A", yield_pct: "1.85",
+        val_yield: "1.86", direction: "卖出", face_value_wan: "2000", real_counterparty: "鹏扬基金",
+        counterparty: "0", portfolio: "", settlement_speed: "0",
+      },
+    ]);
+    const envDirty = {
+      DB: dirtyDb,
+      APP_PASSWORD: "pw",
+      RESEND_API_KEY: "re_test",
+      MAIL_FROM: "Bond <notify@tempest07.com>",
+      TIME_ZONE: "Asia/Shanghai",
+    };
+
+    const manualBlockedRes = await mailerWorkerDefault.fetch(
+      new Request("https://mailer.test/send-secondary-ledger?date=2026-12-24&mode=prod", {
+        method: "POST",
+        headers: { Authorization: "Bearer pw" },
+      }),
+      envDirty,
+    );
+    assert.equal(manualBlockedRes.status, 422);
+    const blockedBody = await manualBlockedRes.json();
+    assert.equal(blockedBody.status, "blocked");
+    assert.ok(blockedBody.issues.length >= 3);
+    assert.equal(sentEmails.length, 0);
+
+    const cronBlocked = await sendSecondaryLedgerReport(envDirty, {
+      source: "scheduled", mode: "prod", date: "2026-12-24",
+    });
+    assert.equal(cronBlocked.status, "blocked_alert_sent");
+    assert.equal(sentEmails.length, 1);
+    assert.deepEqual(sentEmails[0].to, ["weiqian.yu@outlook.com"]);
+    assert.match(sentEmails[0].subject, /【拦截提醒】交易明细261224/);
+
+    // 2. Clean row -> test mail goes to outlook, does NOT block scheduled prod send to CIB emails, 2nd cron skips!
+    sentEmails.length = 0;
+    const cleanDb = createMailerTestDb([
+      {
+        row_key: "ok-1", excel_row_num: 1, trade_date: "2026-12-24", bond_code: "102684820.IB",
+        bond_name: "26豫投资MTN002", bond_type: "一般中期票据", net_price: "99.5447", yield_pct: "1.85",
+        val_yield: "", direction: "卖出", face_value_wan: "2000", real_counterparty: "鹏扬基金",
+        counterparty: "鹏扬基金", portfolio: "XTTZ", settlement_speed: "0",
+      },
+    ]);
+    const envClean = { ...envDirty, DB: cleanDb };
+
+    const testSent = await sendSecondaryLedgerReport(envClean, {
+      source: "manual", mode: "test", date: "2026-12-24",
+    });
+    assert.equal(testSent.status, "sent");
+    assert.equal(sentEmails.length, 1);
+    assert.deepEqual(sentEmails[0].to, ["weiqian.yu@outlook.com"]);
+    assert.equal(sentEmails[0].subject, "[测试] 交易明细261224");
+
+    const prodSent = await sendSecondaryLedgerReport(envClean, {
+      source: "scheduled", mode: "prod", date: "2026-12-24",
+    });
+    assert.equal(prodSent.status, "sent");
+    assert.equal(sentEmails.length, 2);
+    assert.deepEqual(sentEmails[1].to, ["yuweiqian@cib.com.cn", "chenxuzhang@cib.com.cn"]);
+    assert.equal(sentEmails[1].subject, "交易明细261224");
+
+    const prodDup = await sendSecondaryLedgerReport(envClean, {
+      source: "scheduled", mode: "prod", date: "2026-12-24",
+    });
+    assert.equal(prodDup.status, "skipped");
+    assert.equal(sentEmails.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("secondary mail proxy accepts TRADE_LEDGER_SYNC_TOKEN and forwards date/mode/force", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  globalThis.fetch = async (url) => {
+    capturedUrl = String(url);
+    return new Response(JSON.stringify({ status: "blocked", issues: [{ field: "净价" }] }), {
+      status: 422,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const res = await onSecondaryMailProxyPost({
+      env: { TRADE_LEDGER_SYNC_TOKEN: TOKEN, MAILER_APP_PASSWORD: "mpw" },
+      request: new Request("https://credit-bond-process.pages.dev/api/mail/secondary-ledger?date=2026-12-24&mode=test&force=1", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      }),
+    });
+    assert.equal(res.status, 422);
+    assert.match(capturedUrl, /date=2026-12-24/);
+    assert.match(capturedUrl, /mode=test/);
+    assert.match(capturedUrl, /force=1/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
