@@ -12,6 +12,7 @@ const SECONDARY_LEDGER_REPORT_KIND = "secondary-trade-ledger";
 const SECONDARY_LEDGER_TEST_KIND = "secondary-trade-ledger-test";
 const SECONDARY_LEDGER_ALERT_KIND = "secondary-trade-ledger-alert";
 const SECONDARY_LEDGER_CRON = "15 9 * * 1-5";
+const DEFAULT_SECONDARY_MAIL_FROM = "交易明细 <trade-details@tempest07.com>";
 const DEFAULT_SECONDARY_PROD_TO = "yuweiqian@cib.com.cn, chenxuzhang@cib.com.cn";
 const DEFAULT_SECONDARY_TEST_TO = "weiqian.yu@outlook.com";
 const DEFAULT_TRADER_NAME = "俞维谦";
@@ -202,6 +203,7 @@ export async function sendSecondaryLedgerReport(env, options = {}) {
   const mode = options.mode === "test" ? "test" : "prod";
   const source = options.source || "manual";
   const force = Boolean(options.force);
+  const secondaryFrom = String(env.SECONDARY_MAIL_FROM || DEFAULT_SECONDARY_MAIL_FROM).trim();
   const prodTo = String(env.SECONDARY_MAIL_TO || DEFAULT_SECONDARY_PROD_TO).trim();
   const testTo = String(env.SECONDARY_TEST_MAIL_TO || DEFAULT_SECONDARY_TEST_TO).trim();
   const targetTo = mode === "test" ? testTo : prodTo;
@@ -242,7 +244,7 @@ export async function sendSecondaryLedgerReport(env, options = {}) {
   if (issues.length > 0 && !force) {
     if (source === "scheduled" && mode === "prod") {
       const alertReport = buildSecondaryLedgerAlertMail(report.date, issues, report.rows.length);
-      const alertSent = await sendWithResend(env, alertReport, { toOverride: testTo });
+      const alertSent = await sendWithResend(env, alertReport, { fromOverride: secondaryFrom, toOverride: testTo });
       const alertId = `${SECONDARY_LEDGER_ALERT_KIND}:${report.date}:${crypto.randomUUID()}`;
       const alertAt = new Date().toISOString();
       await env.DB.prepare(`
@@ -271,7 +273,7 @@ export async function sendSecondaryLedgerReport(env, options = {}) {
     };
   }
 
-  const sent = await sendWithResend(env, report, { toOverride: targetTo });
+  const sent = await sendWithResend(env, report, { fromOverride: secondaryFrom, toOverride: targetTo });
   const kindPrefix = mode === "test" ? SECONDARY_LEDGER_TEST_KIND : SECONDARY_LEDGER_REPORT_KIND;
   const logId = `${kindPrefix}:${report.date}:${crypto.randomUUID()}`;
   const sentAt = new Date().toISOString();
@@ -520,45 +522,33 @@ function buildEmailTemplateText(templateRows, date, subject) {
 
 function buildEmailTemplateHtml(templateRows, date, subject, validation) {
   const warnBanner = validation && !validation.ok
-    ? `<div style="margin:0 0 14px;padding:10px 12px;border:1px solid #fecaca;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12px;">
-        <strong>⚠ 安全阀提示：</strong>检测到 ${validation.issues.length} 处缺失或公式错误（此邮件为强制发送或测试预览）。
+    ? `<div style="margin:0 0 8px;padding:6px 10px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:12px;">
+        <strong>⚠ 安全阀提示：</strong>检测到 ${validation.issues.length} 处缺失或公式错误（强制发送/测试预览）。
       </div>`
     : "";
+  const tableStyle = 'border-collapse:collapse;border:1px solid #d4d4d4;background:#ffffff;font-family:DengXian,"等线",Calibri,"Microsoft YaHei",sans-serif;font-size:11pt;color:#000000;';
+  const thStyle = 'font-weight:700;text-align:center;vertical-align:middle;padding:4px 8px;border:1px solid #d4d4d4;border-bottom:1.5px solid #8c8c8c;background:#f2f2f2;color:#000000;white-space:nowrap;';
+  const tdStyle = 'font-weight:400;text-align:center;vertical-align:middle;padding:3px 8px;border:1px solid #d4d4d4;background:#ffffff;color:#000000;white-space:nowrap;';
   const body = templateRows.length
-    ? `<table>
+    ? `<table cellpadding="0" cellspacing="0" border="0" style="${tableStyle}">
         <thead>
-          <tr>${EMAIL_TEMPLATE_COLUMNS.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr>
+          <tr>${EMAIL_TEMPLATE_COLUMNS.map((c) => `<th style="${thStyle}">${escapeHtml(c)}</th>`).join("")}</tr>
         </thead>
         <tbody>
           ${templateRows.map((tr) => `
-            <tr>${EMAIL_TEMPLATE_COLUMNS.map((c) => `<td>${escapeHtml(String(tr[c] ?? ""))}</td>`).join("")}</tr>
+            <tr>${EMAIL_TEMPLATE_COLUMNS.map((c) => `<td style="${tdStyle}">${escapeHtml(String(tr[c] ?? ""))}</td>`).join("")}</tr>
           `).join("")}
         </tbody>
       </table>`
-    : "<p>当日暂无交易明细。</p>";
+    : '<p style="margin:0;font-family:DengXian,&quot;等线&quot;,Calibri,sans-serif;font-size:11pt;color:#000000;">当日暂无交易明细。</p>';
 
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <style>
-    body { margin: 0; padding: 18px; color: #17211f; background: #f3f6f4; font-family: "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5; }
-    main { max-width: 1280px; margin: 0 auto; padding: 20px; border: 1px solid #dbe4df; border-radius: 12px; background: #fff; }
-    h1 { margin: 0 0 6px; font-size: 18px; color: #0f1716; }
-    .meta { margin: 0 0 14px; color: #5f6f6a; font-size: 12px; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
-    th, td { padding: 6px 8px; border: 1px solid #d5e0da; text-align: left; }
-    th { color: #085d52; background: #edf6f4; font-weight: 700; }
-    tbody tr:nth-child(even) { background: #f8fbfa; }
-  </style>
 </head>
-<body>
-  <main>
-    <h1>${escapeHtml(subject)}</h1>
-    <p class="meta">交易日期：${escapeHtml(date)} · 共 ${templateRows.length} 笔</p>
-    ${warnBanner}
-    ${body}
-  </main>
+<body style="margin:0;padding:0;background:#ffffff;font-family:DengXian,&quot;等线&quot;,Calibri,&quot;Microsoft YaHei&quot;,sans-serif;font-size:11pt;color:#000000;">
+${warnBanner}${body}
 </body>
 </html>`;
 }
@@ -813,6 +803,7 @@ async function sendWithResend(env, report, options = {}) {
   const timeoutMs = positiveInteger(env.RESEND_TIMEOUT_MS) || 15000;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const fromValue = options.fromOverride || env.MAIL_FROM;
   const toValue = options.toOverride || env.MAIL_TO;
   let response;
 
@@ -824,7 +815,7 @@ async function sendWithResend(env, report, options = {}) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: env.MAIL_FROM,
+        from: fromValue,
         to: splitEmails(toValue),
         cc: options.toOverride ? undefined : splitEmails(env.MAIL_CC),
         bcc: options.toOverride ? undefined : splitEmails(env.MAIL_BCC),
