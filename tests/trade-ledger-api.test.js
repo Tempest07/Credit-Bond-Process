@@ -539,7 +539,7 @@ test("safety valve blocks manual 422, alerts test inbox on 17:15 cron, test mail
     assert.match(sentEmails[0].html, /word-break:keep-all/);
     assert.match(sentEmails[0].html, /mso-hide:all/);
     assert.match(sentEmails[0].html, /2026\/12\/24 共 1 笔成交（卖出 1 笔 0\.20 亿）/);
-    assert.match(sentEmails[0].html, /&#847;&zwnj;&nbsp;/);
+    assert.match(sentEmails[0].html, /&#847;&zwnj;&nbsp;&#8199;&shy;/);
     assert.ok(sentEmails[0].html.indexOf("mso-hide:all") < sentEmails[0].html.indexOf("<table"));
 
     const prodSent = await sendSecondaryLedgerReport(envClean, {

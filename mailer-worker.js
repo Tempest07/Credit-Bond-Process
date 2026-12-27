@@ -603,8 +603,8 @@ function computeExcelColumnWidths(templateRows = []) {
 
 function buildEmailTemplateHtml(templateRows, date, subject, validation, preheader = "") {
   const summaryText = preheader || buildEmailPreheader(templateRows, date);
-  const preheaderSpacer = "&#847;&zwnj;&nbsp;".repeat(45);
-  const preheaderHtml = `<div style="display:none !important;visibility:hidden;mso-hide:all;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">${escapeHtml(summaryText)}${preheaderSpacer}</div>`;
+  const preheaderSpacer = "&#847;&zwnj;&nbsp;&#8199;&shy;".repeat(90);
+  const preheaderHtml = `<div style="display:none !important;visibility:hidden;mso-hide:all;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">${escapeHtml(summaryText)}</div><div style="display:none !important;visibility:hidden;mso-hide:all;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">${preheaderSpacer}</div>`;
   const warnBanner = validation && !validation.ok
     ? `<div style="margin:0 0 8px;padding:6px 10px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:12px;">
         <strong>⚠ 安全阀提示：</strong>检测到 ${validation.issues.length} 处缺失或公式错误（强制发送/测试预览）。
