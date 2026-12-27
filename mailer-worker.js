@@ -183,13 +183,80 @@ export async function sendSecondaryLedgerReport(env, options = {}) {
 }
 
 export async function buildSecondaryLedgerReportFromDb(env, options = {}) {
+  const targetDate = normalizeDate(options.date) || localDate(options.now || new Date(), env.TIME_ZONE || DEFAULT_TIME_ZONE);
+  const syncedRows = await loadSyncedTradeLedgerRows(env.DB, targetDate);
+  if (syncedRows.length) {
+    return buildSecondaryLedgerMailFromRows(syncedRows, {
+      date: targetDate,
+      timeZone: env.TIME_ZONE || DEFAULT_TIME_ZONE,
+      now: options.now || new Date(),
+    });
+  }
   const { data: state, revision } = await loadStateWithMeta(env.DB);
   const report = buildSecondaryLedgerMail(state, {
-    date: normalizeDate(options.date) || localDate(options.now || new Date(), env.TIME_ZONE || DEFAULT_TIME_ZONE),
+    date: targetDate,
     timeZone: env.TIME_ZONE || DEFAULT_TIME_ZONE,
     now: options.now || new Date(),
   });
   return revision === null ? report : { ...report, stateRevision: revision };
+}
+
+async function loadSyncedTradeLedgerRows(db, date) {
+  if (!db || !date) return [];
+  try {
+    const res = await db.prepare(`
+      SELECT *
+      FROM trade_ledger_rows
+      WHERE owner_user_id = 'admin' AND trade_date = ?1 AND deleted = 0
+      ORDER BY excel_row_num ASC, row_key ASC
+    `).bind(date).all();
+    return (res?.results || []).map((r) => {
+      const speed = String(r.settlement_speed || "0") === "1" ? "1" : "0";
+      return {
+        id: String(r.id || r.row_key || ""),
+        source: "synced_excel",
+        record: {
+          谈判日: String(r.negotiation_date || ""),
+          交易日: String(r.trade_date || ""),
+          债券代码: String(r.bond_code || ""),
+          债券简称: String(r.bond_name || ""),
+          债券类型: String(r.bond_type || ""),
+          净价: String(r.net_price || ""),
+          "收益率(%)": String(r.yield_pct || ""),
+          估值收益率: String(r.val_yield || ""),
+          我行方向: String(r.direction || ""),
+          "面值（万元）": String(r.face_value_wan || ""),
+          真实交易对手: String(r.real_counterparty || ""),
+          交易对手: String(r.counterparty || ""),
+          组合: String(r.portfolio || ""),
+          中介: String(r.intermediary || ""),
+          "清算速度(0/1)": speed,
+          成本: String(r.cost || ""),
+          价差: String(r.spread || ""),
+          清算速度: String(r.settlement_speed_label || (speed === "1" ? "T+1" : "T+0")),
+          结算方式: String(r.settlement_method || "DVP"),
+        },
+        sent: false,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function buildSecondaryLedgerMailFromRows(rows = [], options = {}) {
+  const date = normalizeDate(options.date) || localDate(options.now || new Date(), options.timeZone || DEFAULT_TIME_ZONE);
+  const subject = `二级成交台账${formatSubjectDate(date)}`;
+  return {
+    date,
+    subject,
+    rowCount: rows.length,
+    tradeCount: rows.length,
+    protocolCount: 0,
+    rows,
+    text: buildSecondaryLedgerText(rows, date),
+    html: buildSecondaryLedgerHtml(rows, date),
+  };
 }
 
 export function buildTodayMail(state, options = {}) {

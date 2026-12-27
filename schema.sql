@@ -173,3 +173,40 @@ CREATE TABLE IF NOT EXISTS valuation_user_state (
   revision INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS trade_ledger_rows (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  row_key TEXT NOT NULL,
+  excel_row_num INTEGER NOT NULL DEFAULT 0,
+  negotiation_date TEXT NOT NULL DEFAULT '',
+  trade_date TEXT NOT NULL DEFAULT '',
+  bond_code TEXT NOT NULL DEFAULT '',
+  bond_name TEXT NOT NULL DEFAULT '',
+  bond_type TEXT NOT NULL DEFAULT '',
+  net_price TEXT NOT NULL DEFAULT '',
+  yield_pct TEXT NOT NULL DEFAULT '',
+  val_yield TEXT NOT NULL DEFAULT '',
+  direction TEXT NOT NULL DEFAULT '',
+  face_value_wan TEXT NOT NULL DEFAULT '',
+  real_counterparty TEXT NOT NULL DEFAULT '',
+  counterparty TEXT NOT NULL DEFAULT '',
+  portfolio TEXT NOT NULL DEFAULT '',
+  intermediary TEXT NOT NULL DEFAULT '',
+  settlement_speed TEXT NOT NULL DEFAULT '0',
+  cost TEXT NOT NULL DEFAULT '',
+  spread TEXT NOT NULL DEFAULT '',
+  settlement_speed_label TEXT NOT NULL DEFAULT '',
+  settlement_method TEXT NOT NULL DEFAULT 'DVP',
+  row_hash TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'excel_main',
+  deleted INTEGER NOT NULL DEFAULT 0,
+  synced_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (owner_user_id, row_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_trade_ledger_owner_date
+  ON trade_ledger_rows(owner_user_id, trade_date, excel_row_num);
+CREATE INDEX IF NOT EXISTS idx_trade_ledger_owner_code
+  ON trade_ledger_rows(owner_user_id, bond_code, trade_date);

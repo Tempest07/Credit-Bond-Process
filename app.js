@@ -255,6 +255,7 @@ const DM_TRADE_RECORDS_URL = "./api/dm/trade-records";
 const DM_POLICY_CURVE_URL = "./api/dm/curve?curve=cdb";
 const MAILER_URL = "./api/mail/today";
 const SECONDARY_MAILER_URL = "./api/mail/secondary-ledger";
+const TRADE_LEDGER_API_URL = "./api/trade-ledger";
 const TESSERACT_SCRIPT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
 const PDFJS_SCRIPT_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js";
 const PDFJS_WORKER_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
@@ -499,6 +500,9 @@ let secondaryLedgerEditSnapshot = null;
 let secondaryLedgerDmLoading = false;
 let secondaryLedgerDmAttemptKey = "";
 let secondaryLedgerSavePending = false;
+const syncedTradeLedgerByDate = new Map();
+const syncedTradeLedgerLoading = new Set();
+const syncedTradeLedgerMetaByDate = new Map();
 let cloudSaveQueue = Promise.resolve(true);
 let realtimeQuoteController = null;
 let bondListController = null;
@@ -11451,8 +11455,15 @@ function removePendingSecondaryTrade(id) {
 function renderSecondaryLedger() {
   if (!$("#secondaryLedgerList")) return;
   const date = secondaryLedgerDateValue();
+  if (!syncedTradeLedgerByDate.has(date) && !syncedTradeLedgerLoading.has(date)) {
+    queueMicrotask(() => loadSyncedTradeLedgerForDate(date));
+  }
   const rows = ensureSecondaryLedgerDraft(date);
-  $("#secondaryLedgerCountPill").textContent = `${rows.length}笔`;
+  const syncedMeta = syncedTradeLedgerMetaByDate.get(date);
+  const syncedCount = (syncedTradeLedgerByDate.get(date) || []).length;
+  $("#secondaryLedgerCountPill").textContent = syncedCount > 0
+    ? `${rows.length}笔 · 已同步`
+    : `${rows.length}笔`;
   $("#secondaryLedgerList").innerHTML = rows.length
     ? `
       <div class="secondary-ledger-sheet" id="secondaryLedgerSheet">
@@ -11478,13 +11489,48 @@ function renderSecondaryLedger() {
         </table>
       </div>
     `
-    : '<div class="empty">暂无当日已前台成交记录。</div>';
+    : '<div class="empty">暂无当日已前台成交记录（本机同步后将自动显示）。</div>';
   updateSecondaryLedgerControls();
+  const status = $("#secondaryLedgerSaveStatus");
+  if (status && syncedCount > 0 && !secondaryLedgerDraftRows.some((row) => row.dirty)) {
+    status.textContent = `本地台账已同步${syncedMeta?.lastSyncedAt ? ` · ${syncedMeta.lastSyncedAt.slice(5, 16).replace("T", " ")}` : ""}`;
+    status.className = "secondary-ledger-save-status saved";
+  }
+  if (syncedCount > 0) return;
   const dmRows = tradeRecordDmRequestRows(rows);
   const attemptKey = `${date}:${dmRows.map((row) => `${row.id}:${row.securityId}:${row.negotiationDate}`).join("|")}`;
   if (!LOCAL_BETA && dmRows.length && !secondaryLedgerDmLoading && secondaryLedgerDmAttemptKey !== attemptKey) {
     secondaryLedgerDmAttemptKey = attemptKey;
     queueMicrotask(() => enrichSecondaryLedgerFromDm({ automatic: true }));
+  }
+}
+
+async function loadSyncedTradeLedgerForDate(date) {
+  if (!date || syncedTradeLedgerLoading.has(date)) return;
+  syncedTradeLedgerLoading.add(date);
+  try {
+    const response = await fetch(`${TRADE_LEDGER_API_URL}?date=${encodeURIComponent(date)}`, {
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      syncedTradeLedgerByDate.set(date, []);
+      return;
+    }
+    const payload = await response.json();
+    const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+    syncedTradeLedgerByDate.set(date, rows);
+    syncedTradeLedgerMetaByDate.set(date, {
+      lastSyncedAt: String(payload?.lastSyncedAt || ""),
+      totalActive: Number(payload?.totalActive || 0),
+    });
+    if (rows.length && secondaryLedgerDateValue() === date) {
+      secondaryLedgerDraftDate = "";
+      renderSecondaryLedger();
+    }
+  } catch {
+    syncedTradeLedgerByDate.set(date, []);
+  } finally {
+    syncedTradeLedgerLoading.delete(date);
   }
 }
 
@@ -11535,8 +11581,19 @@ function ensureSecondaryLedgerDraft(date) {
   ) {
     return secondaryLedgerDraftRows;
   }
+  const syncedRows = syncedTradeLedgerByDate.get(date);
+  const baseRows = Array.isArray(syncedRows) && syncedRows.length
+    ? syncedRows.map((item) => ({
+      id: item.rowKey || item.id,
+      source: "synced_excel",
+      record: item.record,
+      fieldSources: {},
+      dmLookup: null,
+      sent: false,
+    }))
+    : buildTradeRecordRows(state, date);
   secondaryLedgerDraftDate = date;
-  secondaryLedgerDraftRows = createTradeRecordDraftRows(buildTradeRecordRows(state, date));
+  secondaryLedgerDraftRows = createTradeRecordDraftRows(baseRows);
   secondaryLedgerUndoStack = [];
   secondaryLedgerEditSnapshot = null;
   return secondaryLedgerDraftRows;
