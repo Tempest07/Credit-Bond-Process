@@ -505,7 +505,7 @@ test("safety valve blocks manual 422, alerts test inbox on 17:15 cron, test mail
     });
     assert.equal(cronBlocked.status, "blocked_alert_sent");
     assert.equal(sentEmails.length, 1);
-    assert.equal(sentEmails[0].from, "交易明细 <trade-details@tempest07.com>");
+    assert.equal(sentEmails[0].from, "交易明细 <trade_details@tempest07.com>");
     assert.deepEqual(sentEmails[0].to, ["weiqian.yu@outlook.com"]);
     assert.match(sentEmails[0].subject, /【拦截提醒】交易明细261224/);
 
@@ -526,7 +526,7 @@ test("safety valve blocks manual 422, alerts test inbox on 17:15 cron, test mail
     });
     assert.equal(testSent.status, "sent");
     assert.equal(sentEmails.length, 1);
-    assert.equal(sentEmails[0].from, "交易明细 <trade-details@tempest07.com>");
+    assert.equal(sentEmails[0].from, "交易明细 <trade_details@tempest07.com>");
     assert.deepEqual(sentEmails[0].to, ["weiqian.yu@outlook.com"]);
     assert.equal(sentEmails[0].subject, "[测试] 交易明细261224");
     assert.doesNotMatch(sentEmails[0].html, /<h1>/);
@@ -539,7 +539,7 @@ test("safety valve blocks manual 422, alerts test inbox on 17:15 cron, test mail
     });
     assert.equal(prodSent.status, "sent");
     assert.equal(sentEmails.length, 2);
-    assert.equal(sentEmails[1].from, "交易明细 <trade-details@tempest07.com>");
+    assert.equal(sentEmails[1].from, "交易明细 <trade_details@tempest07.com>");
     assert.deepEqual(sentEmails[1].to, ["yuweiqian@cib.com.cn", "chenxuzhang@cib.com.cn"]);
     assert.equal(sentEmails[1].subject, "交易明细261224");
 
