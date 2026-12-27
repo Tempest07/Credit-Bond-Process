@@ -520,34 +520,85 @@ function buildEmailTemplateText(templateRows, date, subject) {
   return lines.join("\n");
 }
 
+function measureCellDisplayWidthPx(text) {
+  let px = 0;
+  for (const ch of String(text ?? "")) {
+    const code = ch.codePointAt(0) || 0;
+    if (
+      (code >= 0x2E80 && code <= 0x9FFF)
+      || (code >= 0xF900 && code <= 0xFAFF)
+      || (code >= 0xFF00 && code <= 0xFFEF)
+      || (code >= 0x3000 && code <= 0x303F)
+    ) {
+      px += 15.5;
+    } else {
+      px += 8.6;
+    }
+  }
+  return px;
+}
+
+function computeExcelColumnWidths(templateRows = []) {
+  const minWidths = {
+    债券代码: 112,
+    债券简称: 150,
+    债券类型: 112,
+    净价: 76,
+    收益率: 66,
+    估值收益率: 86,
+    交易方向: 72,
+    交易金额: 76,
+    交易对手: 108,
+    清算速度: 72,
+    结算方式: 72,
+    类别: 66,
+    交易日: 96,
+    结算日: 96,
+    备注: 86,
+    交易员: 68,
+  };
+  return EMAIL_TEMPLATE_COLUMNS.map((col) => {
+    let maxPx = measureCellDisplayWidthPx(col) + 20;
+    for (const tr of templateRows) {
+      const w = measureCellDisplayWidthPx(tr?.[col] ?? "") + 20;
+      if (w > maxPx) maxPx = w;
+    }
+    return Math.ceil(Math.max(minWidths[col] || 68, maxPx));
+  });
+}
+
 function buildEmailTemplateHtml(templateRows, date, subject, validation) {
   const warnBanner = validation && !validation.ok
     ? `<div style="margin:0 0 8px;padding:6px 10px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:12px;">
         <strong>⚠ 安全阀提示：</strong>检测到 ${validation.issues.length} 处缺失或公式错误（强制发送/测试预览）。
       </div>`
     : "";
-  const tableStyle = 'border-collapse:collapse;border:1px solid #d4d4d4;background:#ffffff;font-family:DengXian,"等线",Calibri,"Microsoft YaHei",sans-serif;font-size:11pt;color:#000000;';
-  const thStyle = 'font-weight:700;text-align:center;vertical-align:middle;padding:4px 8px;border:1px solid #d4d4d4;border-bottom:1.5px solid #8c8c8c;background:#f2f2f2;color:#000000;white-space:nowrap;';
-  const tdStyle = 'font-weight:400;text-align:center;vertical-align:middle;padding:3px 8px;border:1px solid #d4d4d4;background:#ffffff;color:#000000;white-space:nowrap;';
+  const colWidths = computeExcelColumnWidths(templateRows);
+  const totalWidth = colWidths.reduce((sum, w) => sum + w, 0);
+  const colgroup = `<colgroup>${colWidths.map((w) => `<col width="${w}" style="width:${w}px;">`).join("")}</colgroup>`;
+  const tableStyle = `width:${totalWidth}px;min-width:${totalWidth}px;table-layout:fixed;border-collapse:collapse;border:1px solid #d4d4d4;background:#ffffff;font-family:DengXian,"等线",Calibri,"Microsoft YaHei",sans-serif;font-size:10.5pt;color:#000000;`;
+  const thBase = "font-weight:700;text-align:center;vertical-align:middle;padding:4px 8px;border:1px solid #d4d4d4;border-bottom:1.5px solid #8c8c8c;background:#f2f2f2;color:#000000;white-space:nowrap;word-break:keep-all;line-height:1.35;";
+  const tdBase = "font-weight:400;text-align:center;vertical-align:middle;padding:4px 8px;border:1px solid #d4d4d4;background:#ffffff;color:#000000;white-space:nowrap;word-break:keep-all;line-height:1.35;";
   const body = templateRows.length
-    ? `<table cellpadding="0" cellspacing="0" border="0" style="${tableStyle}">
+    ? `<div style="width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;"><table width="${totalWidth}" cellpadding="0" cellspacing="0" border="0" style="${tableStyle}">
+        ${colgroup}
         <thead>
-          <tr>${EMAIL_TEMPLATE_COLUMNS.map((c) => `<th style="${thStyle}">${escapeHtml(c)}</th>`).join("")}</tr>
+          <tr>${EMAIL_TEMPLATE_COLUMNS.map((c, i) => `<th width="${colWidths[i]}" nowrap="nowrap" style="width:${colWidths[i]}px;min-width:${colWidths[i]}px;${thBase}">${escapeHtml(c)}</th>`).join("")}</tr>
         </thead>
         <tbody>
           ${templateRows.map((tr) => `
-            <tr>${EMAIL_TEMPLATE_COLUMNS.map((c) => `<td style="${tdStyle}">${escapeHtml(String(tr[c] ?? ""))}</td>`).join("")}</tr>
+            <tr>${EMAIL_TEMPLATE_COLUMNS.map((c, i) => `<td width="${colWidths[i]}" nowrap="nowrap" style="width:${colWidths[i]}px;min-width:${colWidths[i]}px;${tdBase}">${escapeHtml(String(tr[c] ?? ""))}</td>`).join("")}</tr>
           `).join("")}
         </tbody>
-      </table>`
-    : '<p style="margin:0;font-family:DengXian,&quot;等线&quot;,Calibri,sans-serif;font-size:11pt;color:#000000;">当日暂无交易明细。</p>';
+      </table></div>`
+    : '<p style="margin:0;font-family:DengXian,&quot;等线&quot;,Calibri,sans-serif;font-size:10.5pt;color:#000000;">当日暂无交易明细。</p>';
 
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
 </head>
-<body style="margin:0;padding:0;background:#ffffff;font-family:DengXian,&quot;等线&quot;,Calibri,&quot;Microsoft YaHei&quot;,sans-serif;font-size:11pt;color:#000000;">
+<body style="margin:0;padding:0;background:#ffffff;font-family:DengXian,&quot;等线&quot;,Calibri,&quot;Microsoft YaHei&quot;,sans-serif;font-size:10.5pt;color:#000000;">
 ${warnBanner}${body}
 </body>
 </html>`;

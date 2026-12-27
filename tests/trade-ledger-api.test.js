@@ -533,6 +533,10 @@ test("safety valve blocks manual 422, alerts test inbox on 17:15 cron, test mail
     assert.match(sentEmails[0].html, /border-collapse:collapse/);
     assert.match(sentEmails[0].html, /border-bottom:1\.5px solid #8c8c8c/);
     assert.match(sentEmails[0].html, /background:#f2f2f2/);
+    assert.match(sentEmails[0].html, /<colgroup>/);
+    assert.match(sentEmails[0].html, /table-layout:fixed/);
+    assert.match(sentEmails[0].html, /nowrap="nowrap"/);
+    assert.match(sentEmails[0].html, /word-break:keep-all/);
 
     const prodSent = await sendSecondaryLedgerReport(envClean, {
       source: "scheduled", mode: "prod", date: "2026-12-24",
