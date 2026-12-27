@@ -489,31 +489,65 @@ function formatSettlementDateSlash(isoDate, addBusinessDays) {
   return `${y}/${mo}/${d}`;
 }
 
+function formatFaceAmountSummary(wan) {
+  if (!Number.isFinite(wan) || wan <= 0) return "0 万";
+  if (wan >= 1000) return `${(wan / 10000).toFixed(2)} 亿`;
+  return `${formatNumber(wan)} 万`;
+}
+
+export function buildEmailPreheader(templateRows = [], date = "") {
+  const dateLabel = String(date || "").replace(/-/g, "/");
+  if (!templateRows.length) return `${dateLabel} 暂无成交记录`;
+  let sellCount = 0;
+  let sellWan = 0;
+  let buyCount = 0;
+  let buyWan = 0;
+  for (const tr of templateRows) {
+    const dir = String(tr?.["交易方向"] || "").trim();
+    const amt = numberOrNull(tr?.["交易金额"]) || 0;
+    if (dir === "卖出") {
+      sellCount += 1;
+      sellWan += amt;
+    } else if (dir === "买入") {
+      buyCount += 1;
+      buyWan += amt;
+    }
+  }
+  const parts = [];
+  if (sellCount > 0) parts.push(`卖出 ${sellCount} 笔 ${formatFaceAmountSummary(sellWan)}`);
+  if (buyCount > 0) parts.push(`买入 ${buyCount} 笔 ${formatFaceAmountSummary(buyWan)}`);
+  const detail = parts.length ? `（${parts.join(" / ")}）` : "";
+  return `${dateLabel} 共 ${templateRows.length} 笔成交${detail}`;
+}
+
 export function buildSecondaryLedgerMailFromRows(rows = [], options = {}) {
   const date = normalizeDate(options.date) || localDate(options.now || new Date(), options.timeZone || DEFAULT_TIME_ZONE);
   const mode = options.mode === "test" ? "test" : "prod";
   const templateRows = rows.map(syncedRowToEmailTemplateRow);
   const validation = validateEmailTemplateRows(templateRows);
   const subject = `${mode === "test" ? "[测试] " : ""}交易明细${formatSubjectDate(date)}`;
+  const preheader = buildEmailPreheader(templateRows, date);
   return {
     date,
     mode,
     subject,
+    preheader,
     rowCount: rows.length,
     tradeCount: rows.length,
     protocolCount: 0,
     rows,
     templateRows,
     validation,
-    text: buildEmailTemplateText(templateRows, date, subject),
-    html: buildEmailTemplateHtml(templateRows, date, subject, validation),
+    text: buildEmailTemplateText(templateRows, date, subject, preheader),
+    html: buildEmailTemplateHtml(templateRows, date, subject, validation, preheader),
   };
 }
 
-function buildEmailTemplateText(templateRows, date, subject) {
+function buildEmailTemplateText(templateRows, date, subject, preheader = "") {
   if (!templateRows.length) return `${date} 暂无交易明细。`;
   const lines = [
     subject,
+    ...(preheader ? [preheader] : []),
     EMAIL_TEMPLATE_COLUMNS.join("\t"),
     ...templateRows.map((tr) => EMAIL_TEMPLATE_COLUMNS.map((c) => String(tr[c] ?? "")).join("\t")),
   ];
@@ -567,7 +601,10 @@ function computeExcelColumnWidths(templateRows = []) {
   });
 }
 
-function buildEmailTemplateHtml(templateRows, date, subject, validation) {
+function buildEmailTemplateHtml(templateRows, date, subject, validation, preheader = "") {
+  const summaryText = preheader || buildEmailPreheader(templateRows, date);
+  const preheaderSpacer = "&#847;&zwnj;&nbsp;".repeat(45);
+  const preheaderHtml = `<div style="display:none !important;visibility:hidden;mso-hide:all;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">${escapeHtml(summaryText)}${preheaderSpacer}</div>`;
   const warnBanner = validation && !validation.ok
     ? `<div style="margin:0 0 8px;padding:6px 10px;border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:12px;">
         <strong>⚠ 安全阀提示：</strong>检测到 ${validation.issues.length} 处缺失或公式错误（强制发送/测试预览）。
@@ -599,7 +636,7 @@ function buildEmailTemplateHtml(templateRows, date, subject, validation) {
   <meta charset="utf-8">
 </head>
 <body style="margin:0;padding:0;background:#ffffff;font-family:DengXian,&quot;等线&quot;,Calibri,&quot;Microsoft YaHei&quot;,sans-serif;font-size:10.5pt;color:#000000;">
-${warnBanner}${body}
+${preheaderHtml}${warnBanner}${body}
 </body>
 </html>`;
 }
