@@ -8,8 +8,17 @@ import { buildSecondaryLedgerReportFromDb } from "../mailer-worker.js";
 function createInMemoryLedgerDb() {
   const rows = new Map(); // id -> object
 
-  return {
+  const db = {
     rows,
+    batchCalls: 0,
+    async batch(stmts) {
+      db.batchCalls += 1;
+      const results = [];
+      for (const stmt of stmts) {
+        results.push(await stmt.run());
+      }
+      return results;
+    },
     prepare(sql) {
       let args = [];
       const stmt = {
@@ -107,6 +116,7 @@ function createInMemoryLedgerDb() {
       return stmt;
     },
   };
+  return db;
 }
 
 const TOKEN = "test-sync-token-123456";
@@ -203,6 +213,7 @@ test("enforces 2026 scope, upserts idempotently, and handles replace_scope & del
   assert.equal(p1.upserted, 2);
   assert.equal(p1.skippedOutOfScope, 1);
   assert.equal(p1.totalActive, 2);
+  assert.ok(DB.batchCalls >= 1, "Expected upsertTradeLedgerBatch to use db.batch()");
 
   // Query canonical 19-column output
   const getRes = await onTradeLedgerGet({

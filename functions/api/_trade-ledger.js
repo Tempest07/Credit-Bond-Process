@@ -240,20 +240,27 @@ export async function upsertTradeLedgerBatch(
   const scopeStart = `${yearNum}-01-01`;
   const nowIso = new Date().toISOString();
 
+  const BATCH_CHUNK_SIZE = 50;
+  const runStatements = async (stmts) => {
+    const results = [];
+    for (let i = 0; i < stmts.length; i += BATCH_CHUNK_SIZE) {
+      const chunk = stmts.slice(i, i + BATCH_CHUNK_SIZE);
+      if (typeof db.batch === "function") {
+        const batchRes = await db.batch(chunk);
+        if (Array.isArray(batchRes)) results.push(...batchRes);
+      } else {
+        for (const stmt of chunk) {
+          results.push(await stmt.run());
+        }
+      }
+    }
+    return results;
+  };
+
   let upserted = 0;
   let skippedOutOfScope = 0;
   const incomingKeys = new Set();
-
-  for (const raw of Array.isArray(rows) ? rows : []) {
-    const item = normalizeLedgerInputRow(raw);
-    if (!item.row_key) continue;
-    if (!item.trade_date || item.trade_date < scopeStart) {
-      skippedOutOfScope += 1;
-      continue;
-    }
-    incomingKeys.add(item.row_key);
-    const id = `${userId}:${item.row_key}`;
-    await db.prepare(`
+  const upsertSql = `
       INSERT INTO trade_ledger_rows (
         id, owner_user_id, row_key, excel_row_num,
         negotiation_date, trade_date, bond_code, bond_name, bond_type,
@@ -296,27 +303,40 @@ export async function upsertTradeLedgerBatch(
         deleted = 0,
         synced_at = excluded.synced_at,
         updated_at = excluded.updated_at
-    `).bind(
+    `;
+  const upsertStmts = [];
+
+  for (const raw of Array.isArray(rows) ? rows : []) {
+    const item = normalizeLedgerInputRow(raw);
+    if (!item.row_key) continue;
+    if (!item.trade_date || item.trade_date < scopeStart) {
+      skippedOutOfScope += 1;
+      continue;
+    }
+    incomingKeys.add(item.row_key);
+    const id = `${userId}:${item.row_key}`;
+    upsertStmts.push(db.prepare(upsertSql).bind(
       id, userId, item.row_key, item.excel_row_num,
       item.negotiation_date, item.trade_date, item.bond_code, item.bond_name, item.bond_type,
       item.net_price, item.yield_pct, item.val_yield, item.direction, item.face_value_wan,
       item.real_counterparty, item.counterparty, item.portfolio, item.intermediary,
       item.settlement_speed, item.cost, item.spread, item.settlement_speed_label, item.settlement_method,
       item.row_hash, item.source, nowIso,
-    ).run();
+    ));
     upserted += 1;
   }
+  await runStatements(upsertStmts);
 
-  let deleted = 0;
-  for (const key of Array.isArray(deleteKeys) ? deleteKeys : []) {
-    const cleanKey = str(key);
-    if (!cleanKey) continue;
-    const res = await db.prepare(`
+  const deleteSql = `
       UPDATE trade_ledger_rows
       SET deleted = 1, updated_at = ?3
       WHERE owner_user_id = ?1 AND row_key = ?2 AND deleted = 0
-    `).bind(userId, cleanKey, nowIso).run();
-    deleted += Number(res?.meta?.changes || 0);
+    `;
+  const deleteStmts = [];
+  for (const key of Array.isArray(deleteKeys) ? deleteKeys : []) {
+    const cleanKey = str(key);
+    if (!cleanKey) continue;
+    deleteStmts.push(db.prepare(deleteSql).bind(userId, cleanKey, nowIso));
   }
 
   if (mode === "replace_scope") {
@@ -327,15 +347,12 @@ export async function upsertTradeLedgerBatch(
     for (const r of existingRes?.results || []) {
       const k = str(r.row_key);
       if (k && !incomingKeys.has(k)) {
-        const res = await db.prepare(`
-          UPDATE trade_ledger_rows
-          SET deleted = 1, updated_at = ?3
-          WHERE owner_user_id = ?1 AND row_key = ?2 AND deleted = 0
-        `).bind(userId, k, nowIso).run();
-        deleted += Number(res?.meta?.changes || 0);
+        deleteStmts.push(db.prepare(deleteSql).bind(userId, k, nowIso));
       }
     }
   }
+  const deleteResults = await runStatements(deleteStmts);
+  const deleted = deleteResults.reduce((acc, r) => acc + Number(r?.meta?.changes || 0), 0);
 
   const countRow = await db.prepare(`
     SELECT COUNT(*) AS total_active
