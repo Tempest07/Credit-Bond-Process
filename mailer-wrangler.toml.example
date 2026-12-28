@@ -1,6 +1,7 @@
 name = "credit-bond-mailer"
 main = "mailer-worker.js"
 compatibility_date = "2026-06-11"
+keep_vars = true
 
 [triggers]
 # 00:30 UTC = 08:30 Asia/Shanghai (today bid opinions)

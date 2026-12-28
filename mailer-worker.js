@@ -953,7 +953,6 @@ function validateMailEnv(env) {
 
 function validateSecondaryMailEnv(env) {
   if (!env.RESEND_API_KEY) throw new Error("Secret RESEND_API_KEY 尚未配置");
-  if (!env.MAIL_FROM) throw new Error("Variable MAIL_FROM 尚未配置");
 }
 
 async function authorize(request, env) {
