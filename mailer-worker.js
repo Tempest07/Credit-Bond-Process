@@ -46,7 +46,7 @@ const PORTFOLIO_CATEGORY_MAP = {
   THR: "应收类",
   I9: "交易类",
 };
-const FORMULA_ERROR_RE = /^(?:#N\/A|#VALUE!|#REF!|#DIV\/0!|#NAME\?|#NUM!|Err:|Wind|正在读取|Loading)/i;
+const FORMULA_ERROR_RE = /^(?:#N\/A|#VALUE!|#REF!|#DIV\/0!|#NAME\?|#NUM!|#GETTING_DATA|Err:|Wind|正在读取|正在加载|读取中|获取中|计算中|Loading|Fetching|Refreshing|Updating|Calculating|Pending)/i;
 
 export default {
   async fetch(request, env) {

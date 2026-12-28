@@ -587,3 +587,68 @@ test("secondary mail proxy accepts TRADE_LEDGER_SYNC_TOKEN and forwards date/mod
     globalThis.fetch = originalFetch;
   }
 });
+
+test("strips Wind Fetching... placeholders on sync ingest and blocks Fetching... in mail safety valve", async () => {
+  const DB = createInMemoryLedgerDb();
+  const env = { DB, TRADE_LEDGER_SYNC_TOKEN: TOKEN };
+  const syncRes = await onTradeLedgerSyncPost({
+    env,
+    request: new Request("https://tempest07.com/api/trade-ledger/sync", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scopeYear: 2026,
+        rows: [
+          {
+            row_key: "k-fetch-1",
+            excel_row_num: 3600,
+            trade_date: "2026-12-28",
+            bond_code: "102585369.IB",
+            bond_name: "Fetching...",
+            bond_type: "Fetching...",
+            net_price: "Fetching...",
+            yield_pct: "1.65",
+            val_yield: "Fetching...",
+            direction: "买入",
+            face_value_wan: "1000",
+            real_counterparty: "国联民生证券",
+            counterparty: "国联民生证券",
+            portfolio: "XTTZ",
+            settlement_speed: "0",
+            row_hash: "hf1",
+          },
+        ],
+      }),
+    }),
+  });
+  assert.equal(syncRes.status, 200);
+  const getRes = await onTradeLedgerGet({
+    env,
+    request: new Request("https://tempest07.com/api/trade-ledger?date=2026-12-28", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    }),
+  });
+  const gp = await getRes.json();
+  assert.equal(gp.rows[0].record["债券简称"], "");
+  assert.equal(gp.rows[0].record["债券类型"], "");
+  assert.equal(gp.rows[0].record["净价"], "");
+  assert.equal(gp.rows[0].record["估值收益率"], "");
+
+  // Even if Fetching... is already stored in D1 (legacy rows), mailer safety valve MUST block it!
+  const legacyDb = createMailerTestDb([
+    {
+      row_key: "f-1", excel_row_num: 1, trade_date: "2026-12-28", bond_code: "102585369.IB",
+      bond_name: "Fetching...", bond_type: "Fetching...", net_price: "101.7654", yield_pct: "1.65",
+      val_yield: "Fetching...", direction: "买入", face_value_wan: "1000", real_counterparty: "国联民生证券",
+      counterparty: "国联民生证券", portfolio: "XTTZ", settlement_speed: "0",
+    },
+  ]);
+  const resBlk = await sendSecondaryLedgerReport(
+    { DB: legacyDb, RESEND_API_KEY: "re_test", MAIL_FROM: "Bond <noreply@tempest07.com>" },
+    { source: "manual", mode: "prod", date: "2026-12-28" },
+  );
+  assert.equal(resBlk.status, "blocked");
+  assert.ok(resBlk.issues.some((i) => i.field === "债券简称" && /Fetching/.test(i.reason)));
+  assert.ok(resBlk.issues.some((i) => i.field === "债券类型" && /Fetching/.test(i.reason)));
+  assert.ok(resBlk.issues.some((i) => i.field === "估值收益率" && /Fetching/.test(i.reason)));
+});

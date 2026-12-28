@@ -82,9 +82,17 @@ function timingSafeEqual(left, right) {
   return diff === 0;
 }
 
+const WIND_PLACEHOLDER_RE = /^(?:#N\/A|#VALUE!|#REF!|#DIV\/0!|#NAME\?|#NUM!|#GETTING_DATA|Err:|Wind|正在读取|正在加载|读取中|获取中|计算中|Loading|Fetching|Refreshing|Updating|Calculating|Pending)/i;
+
 function str(value) {
   if (value === null || value === undefined) return "";
   return String(value).trim();
+}
+
+function cleanWindField(value) {
+  const s = str(value);
+  if (!s || WIND_PLACEHOLDER_RE.test(s)) return "";
+  return s;
 }
 
 function normDate(value) {
@@ -112,11 +120,11 @@ export function normalizeLedgerInputRow(raw = {}) {
     negotiation_date: negDate,
     trade_date: tradeDate,
     bond_code: str(raw.bond_code ?? raw.bondCode ?? raw["债券代码"]).toUpperCase(),
-    bond_name: str(raw.bond_name ?? raw.bondName ?? raw["债券简称"]),
-    bond_type: str(raw.bond_type ?? raw.bondType ?? raw["债券类型"]),
-    net_price: str(raw.net_price ?? raw.netPrice ?? raw["净价"]),
-    yield_pct: str(raw.yield_pct ?? raw.yieldPct ?? raw["收益率(%)"]),
-    val_yield: str(raw.val_yield ?? raw.valYield ?? raw["估值收益率"]),
+    bond_name: cleanWindField(raw.bond_name ?? raw.bondName ?? raw["债券简称"]),
+    bond_type: cleanWindField(raw.bond_type ?? raw.bondType ?? raw["债券类型"]),
+    net_price: cleanWindField(raw.net_price ?? raw.netPrice ?? raw["净价"]),
+    yield_pct: cleanWindField(raw.yield_pct ?? raw.yieldPct ?? raw["收益率(%)"]),
+    val_yield: cleanWindField(raw.val_yield ?? raw.valYield ?? raw["估值收益率"]),
     direction: str(raw.direction ?? raw["我行方向"]),
     face_value_wan: str(raw.face_value_wan ?? raw.faceValueWan ?? raw["面值（万元）"]),
     real_counterparty: str(raw.real_counterparty ?? raw.realCounterparty ?? raw["真实交易对手"]),
