@@ -62,6 +62,12 @@ function configuredSendersValid(configured) {
     : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
 }
 
+function configuredRecipientsValid(configured) {
+  const values = String(configured || "").split(",").map((value) => value.trim()).filter(Boolean);
+  if (!values.length || values.some((value) => /replace_with/i.test(value))) return false;
+  return values.every((value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
+}
+
 const configPath = resolve(configPathFromArgs(process.argv.slice(2)));
 const source = await readFile(configPath, "utf8");
 const config = JSON.parse(stripJsonComments(source));
@@ -81,8 +87,7 @@ const checks = {
   aiBinding: config.ai?.binding === "AI",
   aiProcessingApproved: String(vars.AI_PROCESSING_APPROVED || "").trim().toLowerCase() === "true",
   allowedSenders: configuredSendersValid(allowedSenders),
-  expectedRecipient: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(expectedRecipient)
-    && !/replace_with/i.test(expectedRecipient),
+  expectedRecipient: configuredRecipientsValid(expectedRecipient),
   cpuLimit: Number(config.limits?.cpu_ms) === 300000,
 };
 

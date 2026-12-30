@@ -62,8 +62,8 @@ Copy-Item payment-receipt-wrangler.example.jsonc payment-receipt-wrangler.jsonc
 - `RECEIPT_OWNER_USER_ID` 必须与 Bond Centre 登录用户 ID 一致；当前默认是 `admin`。
 - `ALLOWED_SENDERS` 设置为内网转发邮箱的固定发件地址，可用逗号分隔。也支持 `@example.com` 形式的域名白名单，但固定地址更稳妥。
 - `AI_PROCESSING_APPROVED` 只有在合规确认允许缴款单内容交由 Workers AI 识别后才能改为 `true`；保持 `false` 时健康检查和上线预检都会失败。
-- `EXPECTED_RECIPIENT` 设置为唯一的专用收件地址；当前建议值为 `payment-receipts@tempest07.com`，Worker 会拒绝误投到其他地址的邮件。
-- `EXPECTED_RECIPIENT` 是必填安全项；缺失时 Worker 会拒收，而不是放开所有收件地址。
+- `EXPECTED_RECIPIENT` 设置为专用收件地址；当前建议使用独立子域 `payment-receipts@receipts.tempest07.com`（避免占用根域名 MX），Worker 会拒绝误投到未列明地址的邮件。迁移收件地址时可用逗号分隔填写多个完整邮箱实现无损双收过渡（禁止通配符或 `@domain` 写法），切换验收完成后应收紧为单一新地址。
+- `EXPECTED_RECIPIENT` 是必填安全项；缺失或含非法地址时 Worker 会整项拒收，而不是放开所有收件地址。
 - 可选配置 `FALLBACK_FORWARD_ADDRESS`，且必须先在 Cloudflare 中验证为可转发的目标地址。Email handler 发生未捕获错误时会把原邮件转发到这个兜底地址；未配置时会明确拒收，避免静默丢件。
 - 队列、死信队列和 R2 名称应与第 2 步一致。
 
@@ -81,7 +81,7 @@ npx wrangler deploy --config payment-receipt-wrangler.jsonc
 
 在 Cloudflare Dashboard 的 Email / Email Routing 中：
 
-1. 新建一个专用地址；本项目建议使用 `payment-receipts@tempest07.com`。
+1. 在 Email Routing 的 Settings → Subdomains 中开通专用子域 `receipts.tempest07.com`（使根域名 MX 可独立给个人/企业邮局使用），再新建专用地址 `payment-receipts@receipts.tempest07.com`。
 2. Action 选择 Send to a Worker。
 3. Worker 选择 `credit-bond-payment-receipts`。
 4. 在内网邮箱创建自动转发规则，把带 PDF 缴款单的邮件转发到这个专用地址。

@@ -66,7 +66,7 @@ export default {
       return Response.json({
         status: readiness.ready ? "ok" : "not_ready",
         service: "credit-bond-payment-receipts",
-        buildVersion: "5.4.1.1",
+        buildVersion: "5.5.5.5.12300909",
         checks: readiness.checks,
       }, { status: readiness.ready ? 200 : 503 });
     }
@@ -1739,8 +1739,7 @@ export function paymentReceiptWorkerReadiness(env = {}) {
     ai: aiReady,
     aiProcessingApproved: String(env.AI_PROCESSING_APPROVED || "").trim().toLowerCase() === "true",
     allowedSenders: configuredSendersValid(allowedSenders),
-    expectedRecipient: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(expectedRecipient)
-      && !/replace_with/i.test(expectedRecipient),
+    expectedRecipient: configuredRecipientsValid(expectedRecipient),
   };
   return {
     ready: Object.values(checks).every(Boolean),
@@ -1773,10 +1772,24 @@ function senderAllowed(sender, configured) {
   return values.some((value) => normalized === value || (value.startsWith("@") && normalized.endsWith(value)));
 }
 
+function configuredRecipients(configured) {
+  return String(configured || "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function configuredRecipientsValid(configured) {
+  const values = configuredRecipients(configured);
+  if (!values.length || values.some((value) => /replace_with/i.test(value))) return false;
+  return values.every((value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
+}
+
 export function recipientAllowed(recipient, configured) {
-  const expected = String(configured || "").trim().toLowerCase();
-  if (!expected) return false;
-  return String(recipient || "").trim().toLowerCase() === expected;
+  if (!configuredRecipientsValid(configured)) return false;
+  const normalized = String(recipient || "").trim().toLowerCase();
+  if (!normalized) return false;
+  return configuredRecipients(configured).includes(normalized);
 }
 
 export function paymentReceiptMessageIdConflict(messageId) {

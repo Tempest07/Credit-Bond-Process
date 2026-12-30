@@ -130,6 +130,13 @@ test("fails closed when the dedicated receipt recipient is not configured", () =
   assert.equal(recipientAllowed("payment-receipts@tempest07.com", ""), false);
   assert.equal(recipientAllowed("other@tempest07.com", "payment-receipts@tempest07.com"), false);
   assert.equal(recipientAllowed("PAYMENT-RECEIPTS@TEMPEST07.COM", "payment-receipts@tempest07.com"), true);
+  // Dual-recipient allowlist supports zero-downtime subdomain migration while staying fail-closed
+  const dual = "payment-receipts@receipts.tempest07.com, payment-receipts@tempest07.com";
+  assert.equal(recipientAllowed("payment-receipts@receipts.tempest07.com", dual), true);
+  assert.equal(recipientAllowed("PAYMENT-RECEIPTS@TEMPEST07.COM", dual), true);
+  assert.equal(recipientAllowed("other@receipts.tempest07.com", dual), false);
+  assert.equal(recipientAllowed("payment-receipts@receipts.tempest07.com", "@receipts.tempest07.com"), false);
+  assert.equal(recipientAllowed("payment-receipts@receipts.tempest07.com", "payment-receipts@receipts.tempest07.com,invalid"), false);
 });
 
 test("reports the Worker as not ready until every production safety gate is satisfied", () => {
@@ -161,6 +168,24 @@ test("reports the Worker as not ready until every production safety gate is sati
   });
   assert.equal(ready.ready, true);
   assert.deepEqual(Object.values(ready.checks), [true, true, true, true, true, true, true]);
+
+  const dualReady = paymentReceiptWorkerReadiness({
+    ...bindings,
+    ALLOWED_SENDERS: "internal-forwarder@example.com",
+    EXPECTED_RECIPIENT: "payment-receipts@receipts.tempest07.com, payment-receipts@tempest07.com",
+    AI_PROCESSING_APPROVED: "true",
+  });
+  assert.equal(dualReady.ready, true);
+  assert.equal(dualReady.checks.expectedRecipient, true);
+
+  const wildcardRecipient = paymentReceiptWorkerReadiness({
+    ...bindings,
+    ALLOWED_SENDERS: "internal-forwarder@example.com",
+    EXPECTED_RECIPIENT: "@receipts.tempest07.com",
+    AI_PROCESSING_APPROVED: "true",
+  });
+  assert.equal(wildcardRecipient.ready, false);
+  assert.equal(wildcardRecipient.checks.expectedRecipient, false);
 });
 
 test("backs queue retries off without exceeding fifteen minutes", () => {

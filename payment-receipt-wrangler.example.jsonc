@@ -22,7 +22,8 @@
     "AI_PROCESSING_APPROVED": "false",
     // Optional: add a verified destination address for top-level Email handler failures.
     // "FALLBACK_FORWARD_ADDRESS": "payment-receipts-fallback@example.com",
-    "EXPECTED_RECIPIENT": "payment-receipts@tempest07.com"
+    // Supports comma-separated explicit full addresses during address cutover (wildcards are rejected).
+    "EXPECTED_RECIPIENT": "payment-receipts@receipts.tempest07.com"
   },
   "d1_databases": [
     {

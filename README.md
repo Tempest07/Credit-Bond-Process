@@ -6,6 +6,7 @@
 
 - **普通信用债跨品种/跨市场可比池放宽**：`functions/api/dm/valuation.js` 将公募普通信用债可比集合扩展为 `SCP / CP / MTN / 公司债 / 企业债`、私募普通信用债扩展为 `PPN / 公司债`，补全普通企业债公募识别；继续严格隔离发行方式及永续、次级、含权、分期还本/结构化债。
 - **短端 `<0.25Y` 曲线节点补全与 `bondSlope` 配对扩展**：中债收益率曲线标准期限新增 `0 / 0.08 / 0.17` 并修复 `0Y` 节点归一化丢失问题，同时 `valuation-model.js` 允许同市场普通 `SCP` 与 `MTN` 配对估算债券期限斜率，解决超短融可比券单一及短端无法折算的问题。
+- **缴款单收件子域无损切换支持（`5.5.5.5.12300909` · 2026-12-30）**：`payment-receipt-worker.js` 与 `tools/check-payment-receipt-readiness.mjs` 支持 `EXPECTED_RECIPIENT` 逗号分隔的完整地址白名单（仍禁止通配符并按整项 fail-closed），允许以 `payment-receipts@receipts.tempest07.com,payment-receipts@tempest07.com` 双收并行过渡，便于无损迁离根域名 MX。
 
 ## v5.5.5.4 · 主体更名防丢体系（统一社会信用代码绑定、一键更名与跨名称检索）（2026-12-14）
 
